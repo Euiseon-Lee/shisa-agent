@@ -60,7 +60,12 @@ import { askBtw } from "./btw.ts";
 import { Focus, focusApi, focusDoneText, focusDuration } from "./focus.ts";
 import { applyFocusOps, chipFocusTodo, focusAsk, isFocusAsk, setFocusPeek } from "./focus-ops.ts";
 import { brainAuthFailed, brainCreditNeeded, onBrainAuthChange } from "./providers.ts";
-import { briefingHours } from "./calendar.ts";
+import { brainPaused, brainTrouble, noteBrainError, onBrainTroubleChange } from "./brain-trouble.ts";
+import { KR_HOLIDAYS } from "./calendar.ts";
+{ // 공휴일 표가 끝난 해부터는 공휴일에도 인사·알림·브리핑이 돈다 — 쉬는 날 설정으로 넣을 수 있다고 알린다
+  const last = Object.keys(KR_HOLIDAYS).sort().at(-1)?.slice(0, 4);
+  if (last && String(new Date().getFullYear()) > last) console.warn(`[work-hours] 공휴일 표가 ${last}년까지예요. 올해 공휴일은 설정 「근무 시간 → 쉬는 날」에 넣어 주세요`);
+}
 import { performance } from "node:perf_hooks";
 import { t } from "./i18n.ts";
 
@@ -149,7 +154,16 @@ agent.setReactions(reactions, realMergeAsk(cfg));
 agent.onBriefed = () => { setTimeout(() => safeWeather(), 3000).unref?.(); }; // 아침 브리핑이 끝나면 곧 「출근 후」 날씨
 
 const safe = (name: string, fn: () => unknown) => async () => {
-  try { await fn(); } catch (e: any) { console.error(`[cy-agent] ${name} 실패:`, e?.data?.error ?? e?.message ?? e); }
+  try { await fn(); } catch (e: any) {
+    const why = noteBrainError(e); // 로그인 만료 등은 기억해 두고 정기 작업을 쉰다(brain-trouble.ts)
+    console.error(`[cy-agent] ${name} 실패${why ? `(${why})` : ""}:`, e?.data?.error ?? e?.message ?? e);
+  }
+};
+// AI 로그인이 풀려 있으면 정기 작업은 쉰다(30분마다 한 번은 다시 해 본다). 사용자가 직접 한 일은 막지 않는다
+const brainResting = (name: string) => {
+  if (!brainPaused()) return false;
+  console.log(`[${name}] AI 로그인이 풀려 있어 쉬어요 — ${brainTrouble()?.raw.slice(0, 120) ?? ""}`);
+  return true;
 };
 // 이전 데몬이 답하다 꺼진 턴(배포·재시작)을 닫는다 — 물음만 덩그러니 남지 않게
 safe("close-dangling", () => { const k = agent.closeDanglingTurns(); if (k) console.log(`[chat] 끊긴 대화 ${k}개 닫음`); })();
@@ -288,6 +302,7 @@ function pushStatus() {
   bus.statusChanged(status());
 }
 onBrainAuthChange(() => pushStatus()); // API 키가 401·403 을 받음 ↔ 다시 됨 → 데스크톱에 바로
+onBrainTroubleChange(() => pushStatus()); // CLI 로그인 만료 등 ↔ 다시 됨 → 연결 상태에 바로
 if (cfg.configError) console.error("[config] 안전 모드: 설정 파일을 고칠 때까지 아무것도 읽지 않고 로컬 뇌로 돌아요");
 
 // CalDAV 캘린더(네이버·iCloud) 연결이 같이 쓰는 것: 설정 파일 · 일정 수를 셀 기간 · 시간대 · 저장한 뒤 다시 읽기
@@ -552,6 +567,7 @@ const brief = asRoutine(safe("briefing", async () => {
     return;
   }
   authSkipLogged = false;
+  if (brainResting("briefing")) return;
   const h = await health.check().catch(() => health.last);
   if (h.state !== "ok") console.log("[briefing] 일부 MCP 서버에 연결이 안 돼요 —", healthNote(h)); // 쓸 수 있는 출처로만 브리핑한다
   await agent.runBriefing();
@@ -594,7 +610,7 @@ const refreshAll = () => (refreshing ??= (async () => {
 // 프로필 학습: 동시에 두 번 돌지 않게. 새 근거가 없으면 모델을 부르지 않는다
 let learning: Promise<unknown> | undefined;
 const learn = (rounds = 1) => asRoutine(safe("profile", async () => {
-  if (learning || !modelWorkAllowed(cfg)) return;
+  if (learning || !modelWorkAllowed(cfg) || brainResting("profile")) return;
   const prog = reactions.progress("profile", phrase("profile_prog"), { quietMs: 15e3 });
   learning = (async () => {
     let added = 0;
@@ -611,7 +627,7 @@ const learn = (rounds = 1) => asRoutine(safe("profile", async () => {
 // 할 일 진행 확인: 작업 세션·작업 run 을 읽고 끝난 일은 자동 완료(되돌릴 수 있음), 하는 중인 일엔 어디까지 됐는지 한 줄.
 // 새 세션·run 이 없으면 모델을 안 부른다. 시작 3분 뒤 한 번, 그다음 progressCheckMin 마다(0 이면 끔)
 const progressTick = asRoutine(safe("todo-progress", async () => {
-  if (!modelWorkAllowed(cfg)) return;
+  if (!modelWorkAllowed(cfg) || brainResting("todo-progress")) return;
   agent.ingest(); // 방금 끝난 세션까지
   await checkProgress(cfg, store, agent);
 }));
@@ -642,7 +658,7 @@ const kgBackfill = new KgBackfill(cfg, store);
 kgStatus = () => kgBackfill.status();
 let kgBusy = false;
 const kgHourly = asRoutine(safe("kg-hourly", async () => {
-  if (kgBusy || !modelWorkAllowed(cfg)) return;
+  if (kgBusy || !modelWorkAllowed(cfg) || brainResting("kg-hourly")) return;
   kgBusy = true;
   try {
     await withRun({ kind: "kg", title: t("say.run_kg") }, async () => {

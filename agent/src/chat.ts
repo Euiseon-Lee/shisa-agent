@@ -38,6 +38,7 @@ import { sessionsAllowed } from "./onboarding.ts";
 import { codingReady } from "./coding.ts";
 import { calendarBlockText, calendarTz, covered, midnight, NEED_SCHEMA, parseNeeds, rangeArgs, rangeFromText, readCalendarBlock } from "./calendar-ai.ts";
 import { t } from "./i18n.ts";
+import { brainTroubleText, classifyBrainError } from "./brain-trouble.ts";
 import { language, type Lang } from "./lang.ts";
 
 export type { PanelSection };
@@ -965,7 +966,9 @@ export class Chat {
     } catch (e: any) {
       if (stopped()) onStopped();
       else {
-        const msg = late ? deadlineText() : String(e?.message ?? e).slice(0, 200);
+        // 까닭을 알면(로그인 만료·인증서·한도·네트워크) 영어 원문 대신 할 일을 말한다(brain-trouble.ts)
+        const trouble = late ? undefined : classifyBrainError(e);
+        const msg = late ? deadlineText() : trouble ? brainTroubleText(trouble, brain?.by.provider ?? this.cfg.brain?.provider) : String(e?.message ?? e).slice(0, 200);
         ended = `실패 ${failReason(msg)}`;
         // 답이 안 왔다 — 턴을 닫아 둔다(물음만 덩그러니·카드만 맨 아래에 남지 않게). 승인 카드가 응답 없이 만료됐으면 그 이유로
         if (recorded) {

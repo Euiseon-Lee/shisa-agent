@@ -49,6 +49,7 @@ import { ManualProjects, applyProjectOps, parseNewProject, parseOrderBody, parse
 import { Guidelines, applyGuidelineOp, guidelinesApi, setGuidelineStore, type GuidelineCtx, type GuidelinesApi } from "./guidelines.ts";
 import { WAIT_SETUP, modelWorkAllowed, sessionsAllowed } from "./onboarding.ts";
 import { t, t as tr } from "./i18n.ts"; // tr: 지역 변수 t(할 일·생각)가 가리는 곳
+import { brainTroubleText, classifyBrainError } from "./brain-trouble.ts";
 
 export type Posted = { channel: string; ts: string; permalink?: string };
 // 팝오버 마지막 문답(GET /todos/:id/thread/last). ops·preview·rev·rule 은 아직 ✓ 할 수 있을 때만(outcome pending)
@@ -539,7 +540,10 @@ export class Agent {
       const summary = briefingTodoBubble(open,this.lastAdded);
       this.bus.bubble(summary);
     } catch (e: any) {
-      this.bus.bubble({ text: t("say.briefing_fail", { why: String(e?.message ?? e).slice(0, 60) }), kind: "error" });
+      // 까닭을 알면(로그인 만료·인증서·한도·네트워크) 할 일을 말하고 같은 id 로 덮어 쌓이지 않게, 모르면 원문 앞부분
+      const kind = classifyBrainError(e);
+      if (kind) this.bus.bubble({ id: `brain-trouble:${kind}`, text: t("say.briefing_fail", { why: brainTroubleText(kind, this.cfg.brain?.provider) }), kind: "error" });
+      else this.bus.bubble({ text: t("say.briefing_fail", { why: String(e?.message ?? e).slice(0, 60) }), kind: "error" });
     } finally {
       this.bus.setMood("idle");
     }

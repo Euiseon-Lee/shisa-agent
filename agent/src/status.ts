@@ -13,6 +13,7 @@ import { WAIT_SETUP } from "./onboarding.ts";
 import { codexCodingReady, codingProvider, codingReady } from "./coding.ts";
 import type { CodingProvider } from "./config.ts";
 import { t } from "./i18n.ts";
+import { brainTrouble, brainTroubleText } from "./brain-trouble.ts";
 
 export type BrainStatus = {
   provider: string;
@@ -56,9 +57,12 @@ export function statusOf(cfg: Pick<Config, "brain" | "connectors" | "user" | "on
   const keyReady = brainKeyReady(cfg, env);
   const badKey = !!keyReady && brainAuthFailed(cfg, env); // 키는 있는데 401·403 을 받음
   const noCredit = !!keyReady && !badKey && brainCreditNeeded(cfg, env); // 키는 맞는데 크레딧이 없다고 받음(Genspark 무료 플랜)
-  const ready = provider === "claude-code" ? (claude === undefined ? null : claude) : !!keyReady && !badKey && !noCredit;
+  // CLI 로그인 만료(accountInfo 는 캐시된 이메일을 그대로 줘서 「연결됨」으로 보이던 것) — 실제 호출이 인증 실패를 받았으면 그걸 믿는다
+  const cliAuth = (provider === "claude-code" || provider === "codex") && brainTrouble()?.kind === "auth";
+  const ready = cliAuth ? false : provider === "claude-code" ? (claude === undefined ? null : claude) : !!keyReady && !badKey && !noCredit;
   const label = BRAIN_LABEL[provider] ?? provider;
   const detail = provider === "local" ? t("status.brain_local_detail")
+    : cliAuth ? brainTroubleText("auth", provider)
     : ready === null ? t("status.brain_checking", { label })
     : ready ? t("status.brain_connected", { label })
     : badKey ? authFailText(provider as KeyProvider)

@@ -45,6 +45,7 @@ import { contextHeader, ctxMcpServer, CTX_GUIDE, CTX_SERVER, fmtNow, fmtTime, to
 import { WorktreeIsolation } from "./agent-worktrees.ts";
 import { deniedStep, LOCK_WAIT_MS, getBroker, waitStep, withRunOrigin, type PermissionBroker, type PermOrigin, type PermWait } from "./permissions.ts";
 import { t, t as tr } from "./i18n.ts"; // tr: 지역 변수 t(도구 설정)가 가리는 곳
+import { noteBrainError, noteBrainOk } from "./brain-trouble.ts";
 
 export type Thought = {
   bubble: string; // 캐릭터 말풍선 한마디
@@ -553,12 +554,16 @@ async function askRun<T>(
       if (m.type === "result") {
         if (m.subtype === "error_max_turns") throw new Error(tr("say.max_turns_err")); // 세션 창이 주황 + [이어서 하기]로
         if (m.subtype !== "success") throw new Error(`brain 실패: ${m.subtype}`);
-        if (schema === null) return m.result as T;
+        if (schema === null) { noteBrainOk(); return m.result as T; }
         const out = (m as any).structured_output;
         if (!out) throw new Error(`brain: 구조화 결과 없음 — ${m.result.slice(0, 200)}`);
+        noteBrainOk();
         return out as T;
       }
     }
+  } catch (e) {
+    noteBrainError(e); // 로그인 만료·인증서·한도·네트워크면 기억(정기 작업이 쉬고, 말풍선은 할 일을 알려 준다)
+    throw e;
   } finally {
     await t.isolation?.closeAll(); // 멈춤·오류로 안 닫힌 격리 워크트리 정리(바뀐 게 있으면 커밋해 남긴다)
   }
