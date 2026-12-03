@@ -61,6 +61,124 @@ test("시작 → 일시정지 → 다시 시작 → 그만: 일시정지 시간�
   assert.equal(row.ended, at(14, 9, 45));
 });
 
+test("일시정지 at: 자리 비운 뒤 멈추면 마지막 입력 시각까지만 친다(켜 둔 채 퇴근)", () => {
+  const s = setup(at(14, 15, 40));
+  s.f.start();
+  const why: string[] = [];
+  s.f.onAutoPause = (r) => why.push(r);
+  // 16:50 에 자리를 떴는데 PC 가 안 잠들어 30초 저장이 계속 돌았고, 17:05 에 자리 비움(15분)으로 멈춤 요청이 왔다
+  for (let t = at(14, 15, 41); t <= at(14, 17, 5); t += 60e3) { s.set(t); s.f.checkpoint(); }
+  const v = s.f.act("pause", { at: at(14, 16, 50), reason: "idle" }) as ReturnType<typeof s.f.view>;
+  assert.equal(v.active!.paused, true);
+  assert.equal(v.active!.seconds, 70 * 60);
+  assert.deepEqual(why, ["idle"]);
+  s.f.resume(); s.add(60e3);
+  assert.equal(s.f.stop().stopped!.seconds, 71 * 60);
+  // 미래·너무 오래된·숫자 아닌 at 은 지금 멈춤
+  const p = setup(at(14, 9));
+  p.f.start(); p.add(10 * 60e3);
+  assert.equal((p.f.act("pause", { at: at(14, 23) }) as any).active.seconds, 600);
+  const q = setup(at(14, 9));
+  q.f.start(); q.add(10 * 60e3);
+  assert.equal((q.f.act("pause", { at: "x" }) as any).active.seconds, 600);
+  const r = setup(at(16, 9));
+  r.f.start(); r.add(10 * 60e3);
+  assert.equal((r.f.act("pause", { at: at(14, 9) }) as any).active.seconds, 600);
+});
+
+test("자동 다시 시작: 돌아온 시각부터, 멈춘 날과 같은 날 · 근무 시간일 때만", () => {
+  // 자리 비움으로 멈춤 → 20분 뒤 돌아옴 → 돌아온 때부터 다시 센다
+  const s = setup(at(14, 9));
+  const got: { resumed: boolean; awayMs: number }[] = [];
+  s.f.onAutoResume = (r) => got.push(r);
+  s.f.start(); s.add(30 * 60e3);
+  s.f.act("pause", { at: at(14, 9, 15), reason: "idle" });
+  assert.equal(s.f.view().active!.autoPaused, "idle");
+  s.set(at(14, 9, 36));
+  s.f.act("resume", { at: at(14, 9, 35), auto: true });
+  assert.equal(s.f.view().active!.paused, false);
+  assert.equal(s.f.view().active!.autoPaused, null);
+  assert.equal(s.f.view().active!.seconds, 15 * 60 + 60);
+  assert.deepEqual(got, [{ resumed: true, awayMs: 20 * 60e3 }]);
+
+  // 직접 멈춘 것: 입력만으로는 그대로(자리에 앉은 채 쉬는 중), 잠금 해제·깨어남·앱 시작이면 이어서
+  const m = setup(at(14, 9));
+  m.f.start(); m.add(10 * 60e3); m.f.pause(); m.add(60e3);
+  assert.equal(m.f.view().active!.autoPaused, null);
+  m.f.act("resume", { auto: true, trigger: "input" });
+  assert.equal(m.f.view().active!.paused, true);
+  m.add(70 * 60e3); // 점심(1시간 넘게) 뒤 잠금 해제 — 같은 날이면 이어서
+  m.f.act("resume", { auto: true, trigger: "unlock" });
+  assert.equal(m.f.view().active!.paused, false);
+  assert.equal(m.f.view().active!.seconds, 600);
+
+  // 직접 멈추고 퇴근 → 다음 날 앱 시작: 날이 바뀌어서 조용히 그대로
+  const k = setup(at(14, 16));
+  const kGot: boolean[] = [];
+  k.f.onAutoResume = (r) => kGot.push(r.resumed);
+  k.f.start(); k.add(30 * 60e3); k.f.pause();
+  k.set(at(15, 8, 30));
+  k.f.act("resume", { auto: true, trigger: "startup" });
+  assert.equal(k.f.view().active!.paused, true);
+  assert.deepEqual(kGot, []);
+
+  // 오래 비웠으면(다음 날 아침) 다시 시작하지 않고 한 번 알린 뒤 보통 일시정지로
+  const n = setup(at(14, 16, 0));
+  const nGot: boolean[] = [];
+  n.f.onAutoResume = (r) => nGot.push(r.resumed);
+  n.f.start(); n.add(50 * 60e3);
+  n.f.act("pause", { at: at(14, 16, 50), reason: "lock-screen" });
+  n.set(at(15, 8, 0));
+  n.f.act("resume", { at: at(15, 8, 0), auto: true });
+  assert.equal(n.f.view().active!.paused, true);
+  assert.equal(n.f.view().active!.autoPaused, null);
+  n.f.act("resume", { at: at(15, 8, 1), auto: true }); // 두 번째부터는 아무 일 없음
+  assert.deepEqual(nGot, [false]);
+
+  // 근무 시간 밖이면 다시 시작하지 않는다
+  let t = at(14, 17, 30);
+  const o = new Focus(new Store(":memory:"), { now: () => t, canAutoResume: () => false });
+  o.start(); t += 10 * 60e3;
+  o.act("pause", { reason: "idle" }); t += 5 * 60e3;
+  o.act("resume", { auto: true });
+  assert.equal(o.view().active!.paused, true);
+});
+
+test("마지막 안전장치: 일시정지 없이 6시간 넘게 이어지면 저절로 멈추고 알린다", () => {
+  const s = setup(at(14, 15, 0));
+  const why: string[] = [];
+  s.f.onAutoPause = (r) => why.push(r);
+  s.f.start();
+  for (let t = at(14, 15, 1); t <= at(15, 8, 0); t += 60e3) { s.set(t); s.f.checkpoint(); }
+  const v = s.f.view();
+  assert.equal(v.active!.paused, true);
+  assert.ok(v.active!.seconds > 5 * 3600 && v.active!.seconds <= 6 * 3600 + 60, `${v.active!.seconds}`);
+  assert.deepEqual(why, ["long"]);
+  assert.equal(s.f.stats("2026-10-15", "2026-10-15")!.total, 0);
+});
+
+test("정한 시간: 잠든 시간은 빼고 잰다(깨어나자마자 타이머가 먼저 돌아도)", () => {
+  const s = setup(at(14, 9));
+  s.f.start({ minutes: 25 });
+  for (let i = 0; i < 20; i++) { s.add(30e3); s.f.checkpoint(); } // 10분
+  s.add(60 * 60e3); // 한 시간 잠
+  assert.equal(s.f.checkGoal(), false);
+  assert.ok(s.f.view().active && !s.f.view().active!.paused);
+  assert.equal(s.f.view().active!.seconds, 600);
+});
+
+test("일시정지한 세션은 재시작(오래 꺼져 있어도) 뒤에도 이어 가고, 12시간 넘게 묵으면 끝낸다", () => {
+  const s = setup(at(14, 16));
+  s.f.start(); s.add(30 * 60e3); s.f.pause();
+  s.set(at(15, 2)); // 10시간 뒤 재시작
+  const f2 = new Focus(s.store, { now: () => at(15, 2) });
+  assert.equal(f2.view().active!.paused, true);
+  assert.equal(f2.view().active!.seconds, 1800);
+  const f3 = new Focus(s.store, { now: () => at(15, 16) }); // 그 뒤 14시간
+  assert.equal(f3.view().active, null);
+  assert.equal(f3.stats("2026-10-14", "2026-10-14")!.total, 1800);
+});
+
 test("가장 길게 이어서 집중한 시간: 일시정지로 끊긴 구간 중 가장 긴 것", () => {
   const s = setup(at(14, 9));
   s.f.start(); s.add(10 * 60e3); s.f.pause(); s.add(5 * 60e3); // 10분 집중, 5분 쉼
@@ -126,7 +244,7 @@ test("일시정지 중 오래 꺼졌어도 집중한 시간은 그대로", () =>
   const s = setup();
   s.f.start(); s.add(10 * 60e3); s.f.pause(); s.add(60e3);
   const f2 = new Focus(s.store, { now: () => at(14, 18) });
-  assert.equal(f2.view().active, null);
+  assert.equal(f2.view().active!.paused, true); // 일시정지는 그대로 이어 간다(아래 「12시간 넘게 묵으면 끝낸다」)
   assert.equal(f2.stats("2026-10-14", "2026-10-14")!.total, 600);
 });
 

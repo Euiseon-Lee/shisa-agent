@@ -45,6 +45,7 @@ import { applyCharacters, staticCharacters } from './src/character-registry.js';
 import { normStatus, brainView, sameView } from './src/brain-state.js';
 import { isAskId } from './src/quick-ask.js';
 import { isFocusCmd, DAY_RE, doingTodos } from './src/focus.js';
+import { lockPauseAt, idlePauseAt, returnAt, IDLE_POLL_MS } from './src/focus-guard.js';
 import { createHitWatch, wantHitWatch, POLL_MS as HIT_POLL_MS } from './src/hit-watch.js';
 import { tourSteps, tourBubble, TOUR_VERSION } from './src/tour.js';
 import { NEW_DAEMON_CONFIG, cleanSetupPatch, openSetupAtLaunch, setupView } from './src/setup-plan.js';
@@ -386,6 +387,8 @@ let sessionPick = null; // 창 로드 전에 요청된 run
 let lastState = null;
 let charHidden = false; // 윈도우: 캐릭터 숨김(창은 그대로, 그림만 감춤 — toggleCharacter)
 let lastFocus = null; // 마지막 SSE focus(집중하기) — 앱을 끌 때 집중 중이면 그만하고 끈다
+let startupFocusSeen = false; // 앱이 켜진 뒤 첫 focus 를 받았나(받으면 autoResumeOnStart 한 번)
+let autoResumeOnStart = null; // 시작 때 일시정지면 이어서(아래 자동 다시 시작 배선에서 채운다)
 let focusStopped = false;
 let activeRuns = [];
 let state = { bubblesHidden: false };
@@ -909,6 +912,8 @@ function onSSE({ event, data }) {
   else if (event === 'dashboard') { sendPanel('dashboard', {}); send('todos-changed', {}); } // 캐릭터 창: 진행 중 말풍선 다시
   else if (event === 'focus') {
     lastFocus = payload;
+    // 앱이 새로 켜진 뒤 처음 받은 집중 상태: 일시정지였으면 이어서(컴퓨터를 다시 켠 것도 돌아온 것)
+    if (!startupFocusSeen) { startupFocusSeen = true; try { autoResumeOnStart?.(); } catch {} }
     send('focus', payload);
     sendPanel('focus', payload);
   }
@@ -2430,6 +2435,38 @@ if (SQUIRREL) {
     startHitWatch();
     for (const ev of ['resume', 'unlock-screen']) powerMonitor.on(ev, () => hitWatch?.rearmNow());
     for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, () => hitWatch?.rearmNow());
+
+    // 집중 자동 멈춤(focus-guard.js): 화면 잠금·절전이면 바로, 입력이 오래 없으면 마지막 입력 시각으로 멈춘다 — 켜 둔 채 퇴근해도 밤새 쌓이지 않게
+    const autoPauseFocus = (at, reason) => {
+      if (at == null || !connected) return;
+      console.log(`[focus] auto-pause (${reason}) at ${new Date(at).toISOString()}`);
+      Promise.resolve(post('/focus/pause', { at, reason }, 3000)).catch(() => {});
+    };
+    // 화면이 잠겨 있는 동안은 돌아온 게 아니다(잠금 직후엔 입력 없는 시간이 0 에 가까워 돌아온 것처럼 보인다)
+    let screenLocked = false;
+    for (const ev of ['lock-screen', 'suspend']) powerMonitor.on(ev, () => {
+      if (ev === 'lock-screen') screenLocked = true;
+      if (lastFocus?.active?.paused !== true) autoPauseFocus(lockPauseAt(powerMonitor.getSystemIdleTime()), ev);
+    });
+    // 돌아옴 → 일시정지한 집중을 이어서(데몬이 멈춘 까닭·같은 날·근무 시간을 보고 정한다, focus.ts resume auto).
+    // 잠금 해제·깨어남·앱 시작은 직접 멈춘 것도, 입력(input)은 저절로 멈춘 것만(자리에 앉은 채 쉬는 중일 수 있다)
+    const autoResumeFocus = (at, trigger) => {
+      if (at == null || !connected || lastFocus?.active?.paused !== true) return;
+      if (trigger === 'input' && !lastFocus.active.autoPaused) return;
+      console.log(`[focus] auto-resume (${trigger}) at ${new Date(at).toISOString()}`);
+      Promise.resolve(post('/focus/resume', { at, auto: true, trigger }, 3000)).catch(() => {});
+    };
+    autoResumeOnStart = () => autoResumeFocus(Date.now(), 'startup');
+    powerMonitor.on('unlock-screen', () => { screenLocked = false; autoResumeFocus(Date.now(), 'unlock'); });
+    powerMonitor.on('resume', () => { if (!screenLocked) autoResumeFocus(Date.now(), 'wake'); }); // 잠금 없이 깨어남(잠금이면 unlock-screen 이 맡는다)
+    setInterval(() => {
+      try {
+        const idle = powerMonitor.getSystemIdleTime();
+        autoPauseFocus(idlePauseAt(lastFocus, idle), 'idle');
+        // 자리 비움으로 멈췄거나 잠금 없이 절전에서 깨어난 뒤 다시 입력이 생기면 돌아온 것(잠금이면 unlock-screen 이 맡는다)
+        if (!screenLocked) autoResumeFocus(returnAt(lastFocus, idle), 'input');
+      } catch (e) { console.warn('[focus] auto-pause:', e?.message ?? e); }
+    }, IDLE_POLL_MS).unref?.();
 
     // 디스플레이 구성 바뀌면 화면 밖으로 나갔는지 확인
     screen.on('display-removed', () => {

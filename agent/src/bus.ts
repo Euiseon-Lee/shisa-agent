@@ -701,13 +701,13 @@ export class Bus {
         h.attachments.open(p);
         return json(res, 200, { ok: true });
       }
-      // 집중하기: 본문 없음 → 바뀐 상태(GET /focus 모양, stop 은 stopped 도)
+      // 집중하기: 본문 없음(pause 만 { at? } — 자리 비움·화면 잠금으로 실제 멈춘 시각 ms) → 바뀐 상태(GET /focus 모양, stop 은 stopped 도)
       const fc = url.pathname.match(/^\/focus\/(\w+)$/);
       if (fc) {
         if (!h.focus) return json(res, 503, { error: "focus unavailable" });
         if (!(FOCUS_CMDS as readonly string[]).includes(fc[1])) return json(res, 404, { error: "not found" });
-        await readJson(req, true);
-        return json(res, 200, h.focus.act(fc[1] as FocusCmd));
+        const body = await readJson(req, true);
+        return json(res, 200, h.focus.act(fc[1] as FocusCmd, body));
       }
       // AI 없이 고르는 질문: { id } → { ok, answer: { id, text, kind, detail?, open? } }
       if (url.pathname === "/local/ask") {

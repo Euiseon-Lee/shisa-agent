@@ -28,7 +28,8 @@ test('시간 글: 시계·길이·짧게', () => {
 test('normFocus: 모양이 틀리면 null, 숫자 아닌 건 0', () => {
   assert.equal(normFocus(null), null);
   const f = normFocus({ active: { id: 'fs-1', paused: 'no', baseMs: 'x', since: 5 }, today: -3, day: '2026-10-14', now: 9 });
-  assert.deepEqual(f.active, { id: 'fs-1', startedAt: 0, paused: false, baseMs: 0, since: 5, seconds: 0, goalSec: null, todo: null });
+  assert.deepEqual(f.active, { id: 'fs-1', startedAt: 0, paused: false, baseMs: 0, since: 5, seconds: 0, goalSec: null, todo: null, autoPaused: null });
+  assert.equal(normFocus({ active: { id: 'fs-3', paused: true, autoPaused: 'idle' } }).active.autoPaused, 'idle');
   // 정한 시간·할 일(채팅 「25분 집중할게」·칩): 모양이 맞을 때만
   const g = normFocus({ active: { id: 'fs-2', goalSec: 1500, todo: { id: 't-1', title: ' 보고서 ' } } }).active;
   assert.equal(g.goalSec, 1500);

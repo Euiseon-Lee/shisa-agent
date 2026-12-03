@@ -17,7 +17,8 @@ export function normFocus(raw) {
   const active = a && typeof a === 'object' && typeof a.id === 'string'
     ? { id: a.id, startedAt: num(a.startedAt), paused: a.paused === true, baseMs: Math.max(0, num(a.baseMs)), since: Number.isFinite(a.since) ? a.since : null, seconds: Math.max(0, num(a.seconds)),
       goalSec: Number.isFinite(a.goalSec) && a.goalSec > 0 ? a.goalSec : null, // 「25분 집중할게」처럼 정한 시간(초)
-      todo: a.todo && typeof a.todo.id === 'string' && typeof a.todo.title === 'string' && a.todo.title.trim() ? { id: a.todo.id, title: a.todo.title.trim() } : null }
+      todo: a.todo && typeof a.todo.id === 'string' && typeof a.todo.title === 'string' && a.todo.title.trim() ? { id: a.todo.id, title: a.todo.title.trim() } : null,
+      autoPaused: typeof a.autoPaused === 'string' && a.autoPaused ? a.autoPaused : null } // 저절로 멈춘 까닭(돌아오면 다시 시작)
     : null;
   return { active, day: typeof raw.day === 'string' ? raw.day : '', today: Math.max(0, num(raw.today)), now: num(raw.now) };
 }

@@ -1,4 +1,4 @@
-import { activityStatistics } from './activity-statistics.ts';
+import { activityStatistics, type DayInfo } from './activity-statistics.ts';
 // 집중하기(포커스 타이머): 할 일 목록의 [집중하기] → 캐릭터가 공부 영상, 말풍선에 경과 시간 · 일시정지 · 그만하기.
 // 기록은 cy.db 에 세션(focus_sessions)과 실제로 집중한 구간(focus_spans)으로 남긴다. 일시정지 = 구간 끝, 다시 시작 = 새 구간.
 // 그래서 일시정지 시간은 빠지고, 자정을 넘긴 구간도 날마다 나눠 셀 수 있다. 날짜는 이 맥의 로컬 시간 기준 하루.
@@ -13,12 +13,18 @@ import { t } from "./i18n.ts";
 export const FOCUS_CMDS = ["start", "pause", "resume", "stop"] as const;
 export type FocusCmd = (typeof FOCUS_CMDS)[number];
 export const CHECKPOINT_MS = 30e3; // 돌고 있는 구간 끝 시각을 이만큼마다 저장
-export const RESUME_GAP_MS = 3 * 60e3;
-export const STATS_MAX_DAYS = 3660; // GET /focus/stats 범위(약 10년). 넘으면 400 // 데몬이 이 안에 다시 켜지면 같은 세션을 이어 간다(재시작)
+export const RESUME_GAP_MS = 3 * 60e3; // 데몬이 이 안에 다시 켜지면 같은 세션을 이어 간다(재시작)
+export const PAUSE_AT_MAX_MS = 24 * 3600e3; // POST /focus/pause { at }: 이보다 오래된 at 은 무시(지금 멈춤)
+export const PAUSED_KEEP_MS = 12 * 3600e3; // 일시정지한 세션은 재시작해도 이어 간다. 이만큼 손대지 않았으면 끝낸다
+export const MAX_SPAN_MS = 6 * 3600e3; // 마지막 안전장치: 일시정지 없이 이만큼 이어지면 저절로 멈춘다(데스크톱의 자리 비움 감지가 없을 때)
+export const AUTO_PAUSE_REASONS = ["idle", "lock-screen", "suspend", "long"] as const;
+export type AutoPauseReason = (typeof AUTO_PAUSE_REASONS)[number];
+export const STATS_MAX_DAYS = 3660; // GET /focus/stats 범위(약 10년). 넘으면 400
 
 // 지금 집중 중인 세션. base = 끝난 구간들 합(초 아님, ms) · since = 지금 구간 시작(일시정지면 null)
 // goalSec: 「25분 집중할게」처럼 정한 시간(초). 채우면 저절로 그만한다. 없으면 null · todo: 이 집중의 할 일(없으면 null)
-export type FocusActive = { id: string; startedAt: number; paused: boolean; baseMs: number; since: number | null; seconds: number; goalSec: number | null; todo: FocusTodo | null };
+// autoPaused: 저절로 멈춘 까닭(돌아오면 다시 시작해도 되는 것만: idle·lock-screen·suspend), 아니면 null
+export type FocusActive = { id: string; startedAt: number; paused: boolean; baseMs: number; since: number | null; seconds: number; goalSec: number | null; todo: FocusTodo | null; autoPaused: string | null };
 export type FocusTodo = { id: string; title: string };
 // 시작할 때 고르는 것(채팅 focus_ops·더블클릭 칩). 둘 다 없어도 된다(할 일 목록의 [집중하기]처럼)
 export type FocusStart = { minutes?: number; todo?: FocusTodo };
@@ -85,22 +91,41 @@ CREATE TABLE IF NOT EXISTS focus_spans (n INTEGER PRIMARY KEY AUTOINCREMENT, ses
 CREATE INDEX IF NOT EXISTS focus_spans_end ON focus_spans(end);
 CREATE INDEX IF NOT EXISTS focus_spans_session ON focus_spans(session_id);
 `;
-// 나중에 더한 칸(예전 cy.db 에도 붙인다): 정한 시간(ms)·할 일 id·제목
-const ADDED_COLS: [string, string][] = [["goal_ms", "INTEGER"], ["todo_id", "TEXT"], ["todo_title", "TEXT"]];
+// 나중에 더한 칸(예전 cy.db 에도 붙인다): 정한 시간(ms)·할 일 id·제목 · 저절로 멈춘 까닭·그 시각(자동 다시 시작용)
+const ADDED_COLS: [string, string][] = [["goal_ms", "INTEGER"], ["todo_id", "TEXT"], ["todo_title", "TEXT"], ["auto_pause", "TEXT"], ["auto_pause_at", "INTEGER"]];
 
-type Deps = { now?: () => number };
+// 자동 다시 시작 — 일시정지는 「잠깐 쉼」, 그만은 「끝」. 돌아오면 돌아온 순간부터 이어서 센다(비운 시간은 빼고).
+// - 돌아옴 신호(trigger): unlock(잠금 해제)·wake(절전에서 깨어남)·startup(앱이 새로 켜짐)·input(입력이 다시 생김)
+// - 저절로 멈춘 것(자리 비움·잠금·절전)은 어떤 신호로도, 직접 멈춘 것(manual)은 input 으로는 안 된다(자리에 앉은 채 쉬는 중일 수 있다)
+// - 멈춘 날과 같은 날이고 근무 시간일 때만. 너무 길어 멈춘 것(long)은 다시 시작하지 않는다
+export const AUTO_REASONS: readonly string[] = ["idle", "lock-screen", "suspend"];
+export const RESUME_TRIGGERS = ["unlock", "wake", "startup", "input"] as const;
+export type ResumeTrigger = (typeof RESUME_TRIGGERS)[number];
+export type AutoResumeResult = { resumed: boolean; awayMs: number };
+
+type Deps = {
+  now?: () => number;
+  dayInfo?: DayInfo; // 통계의 일하는 날 판정(main.ts 가 설정을 보고 넘긴다)
+  canAutoResume?: (at: number) => boolean; // 그 시각이 근무 시간인가(main.ts) — 없으면 늘 된다
+};
 
 export class Focus {
   private store: Store;
   private now: () => number;
+  private dayInfo?: DayInfo;
+  private canAutoResume?: (at: number) => boolean;
   private timer?: ReturnType<typeof setInterval>;
   private goalTimer?: ReturnType<typeof setTimeout>;
   onChange?: (v: FocusView) => void; // 시작·일시정지·다시 시작·그만 → SSE focus
   onStop?: (seconds: number) => void; // 그만했을 때 집중한 초(마무리 말풍선)
+  onAutoPause?: (reason: AutoPauseReason) => void; // 자리 비움·잠금·너무 긴 구간으로 저절로 멈췄을 때(안내 말풍선)
+  onAutoResume?: (r: AutoResumeResult) => void; // 돌아와서 저절로 다시 시작했을 때 · 오래 비워 다시 시작하지 않았을 때(안내 말풍선)
 
   constructor(store: Store, deps: Deps = {}) {
     this.store = store;
     this.now = deps.now ?? Date.now;
+    this.dayInfo = deps.dayInfo;
+    this.canAutoResume = deps.canAutoResume;
     store.db.exec(SCHEMA);
     const have = new Set((store.db.prepare("PRAGMA table_info(focus_sessions)").all() as any[]).map((r) => String(r.name)));
     for (const [col, type] of ADDED_COLS) if (!have.has(col)) store.db.exec(`ALTER TABLE focus_sessions ADD COLUMN ${col} ${type}`);
@@ -108,8 +133,11 @@ export class Focus {
   }
 
   // ---- 저장소 ----
-  private current(): { id: string; started: number; paused: number; seen: number; goal_ms: number | null; todo_id: string | null; todo_title: string | null } | undefined {
-    return this.store.db.prepare("SELECT id, started, paused, seen, goal_ms, todo_id, todo_title FROM focus_sessions WHERE ended IS NULL ORDER BY started DESC LIMIT 1").get() as any;
+  private current(): { id: string; started: number; paused: number; seen: number; goal_ms: number | null; todo_id: string | null; todo_title: string | null; auto_pause: string | null; auto_pause_at: number | null } | undefined {
+    return this.store.db.prepare("SELECT id, started, paused, seen, goal_ms, todo_id, todo_title, auto_pause, auto_pause_at FROM focus_sessions WHERE ended IS NULL ORDER BY started DESC LIMIT 1").get() as any;
+  }
+  private setAutoPause(id: string, reason: string | null, at: number | null) {
+    this.store.db.prepare("UPDATE focus_sessions SET auto_pause = ?, auto_pause_at = ? WHERE id = ?").run(reason, at, id);
   }
   private openSpan(id: string): { n: number; start: number; end: number } | undefined {
     return this.store.db.prepare("SELECT n, start, end FROM focus_spans WHERE session_id = ? AND open = 1 ORDER BY n DESC LIMIT 1").get(id) as any;
@@ -136,13 +164,15 @@ export class Focus {
     return sec;
   }
 
-  // 켜질 때: 끝나지 않은 세션 정리. 맨 마지막 것은 금방 다시 켜졌으면 이어 가고, 아니면 마지막 저장 시각에 끝낸다
+  // 켜질 때: 끝나지 않은 세션 정리. 맨 마지막 것은 금방 다시 켜졌으면 이어 가고, 아니면 마지막 저장 시각에 끝낸다.
+  // 일시정지한 세션은 열린 구간이 없어 잃을 시간이 없으니 재부팅해도 이어 간다(아침에 「다시 시작」) — PAUSED_KEEP_MS 넘게 묵었으면 끝낸다
   recover() {
     const now = this.now();
     const rows = this.store.db.prepare("SELECT id, paused, seen FROM focus_sessions WHERE ended IS NULL ORDER BY started DESC").all() as any[];
     rows.forEach((r, i) => {
       const seen = Number(r.seen);
-      if (i > 0 || now - seen > RESUME_GAP_MS) { this.finish(r.id, seen); return; }
+      const stale = r.paused ? now - seen > PAUSED_KEEP_MS : now - seen > RESUME_GAP_MS;
+      if (i > 0 || stale) { this.finish(r.id, seen); return; }
       // 이어 가기: 꺼져 있던 동안은 빼고, 돌던 중이면 새 구간
       const open = this.openSpan(r.id);
       if (open) {
@@ -175,6 +205,8 @@ export class Focus {
     const cur = this.current();
     if (!cur) return;
     const now = this.now();
+    const open = cur.paused ? undefined : this.openSpan(cur.id);
+    if (open && now - Number(open.start) > MAX_SPAN_MS) { this.pause({ reason: "long" }); return; }
     this.store.db.prepare("UPDATE focus_spans SET end = MAX(start, ?) WHERE session_id = ? AND open = 1").run(now, cur.id);
     this.store.db.prepare("UPDATE focus_sessions SET seen = ?, seconds = ? WHERE id = ?").run(now, Math.floor(this.sessionMs(cur.id, now) / 1000), cur.id);
   }
@@ -193,6 +225,7 @@ export class Focus {
 
   // 정한 시간을 채웠으면 그만한다(마무리 말풍선도) → 그만했나
   checkGoal(): boolean {
+    this.bridgeGap(true); // 잠든 시간은 빼고 잰다(깨어나자마자 밀린 타이머가 먼저 돌아도)
     const cur = this.current();
     if (!cur || cur.paused || !(Number(cur.goal_ms) > 0)) return false;
     if (this.sessionMs(cur.id, this.now()) < Number(cur.goal_ms)) return false;
@@ -226,23 +259,53 @@ export class Focus {
     }
     return this.view();
   }
-  pause(): FocusView {
+  // at: 실제로 멈춘 시각(자리 비움·화면 잠금을 데스크톱이 알려 줄 때 — 마지막 입력 시각). 지금보다 늦으면 지금, 구간 시작보다 이르면 시작
+  // reason: 저절로 멈춘 까닭(있으면 onAutoPause 로 알린다)
+  pause(opts: { at?: number; reason?: AutoPauseReason } = {}): FocusView {
     this.bridgeGap();
     const cur = this.current();
     if (cur && !cur.paused) {
       const now = this.now();
-      this.store.db.prepare("UPDATE focus_spans SET end = MAX(start, ?), open = 0 WHERE session_id = ? AND open = 1").run(now, cur.id);
+      const end = Number.isFinite(opts.at) && Number(opts.at) < now ? Number(opts.at) : now;
+      this.store.db.prepare("UPDATE focus_spans SET end = MAX(start, ?), open = 0 WHERE session_id = ? AND open = 1").run(end, cur.id);
       this.store.db.prepare("UPDATE focus_sessions SET paused = 1, seen = ?, seconds = ? WHERE id = ?").run(now, Math.floor(this.closedMs(cur.id) / 1000), cur.id);
+      // 왜 멈췄나(돌아오면 다시 시작할 때 본다): 자리 비움·잠금·절전 / 직접(manual). 너무 긴 구간(long)은 다시 시작하지 않는다
+      const why = opts.reason ? (AUTO_REASONS.includes(opts.reason) ? opts.reason : null) : "manual";
+      this.setAutoPause(cur.id, why, why ? end : null);
       this.changed();
+      if (opts.reason) try { this.onAutoPause?.(opts.reason); } catch (e: any) { console.warn("[focus] onAutoPause:", e?.message ?? e); }
     }
     return this.view();
   }
-  resume(): FocusView {
+  // auto: 데스크톱이 「돌아왔다」고 알릴 때. at = 돌아온 시각 — 그때부터 센다. trigger = 무슨 신호로 돌아온 걸 알았나(위 규칙)
+  resume(opts: { at?: number; auto?: boolean; trigger?: ResumeTrigger } = {}): FocusView {
     const cur = this.current();
     if (cur && cur.paused) {
       const now = this.now();
+      if (opts.auto) {
+        const why = cur.auto_pause ?? "", trigger = opts.trigger ?? "input";
+        const auto = AUTO_REASONS.includes(why);
+        if (!auto && !(why === "manual" && trigger !== "input")) return this.view(); // 직접 멈춘 걸 입력만으로는 안 푼다
+        const pausedAt = Number(cur.auto_pause_at) || now;
+        const at = Number.isFinite(opts.at) ? Math.min(now, Math.max(pausedAt, Number(opts.at))) : now;
+        const awayMs = Math.max(0, at - pausedAt);
+        if (localDay(pausedAt) !== localDay(at) || !(this.canAutoResume?.(at) ?? true)) {
+          // 날이 바뀌었거나 근무 시간 밖: 다시 시작하지 않는다. 저절로 멈춘 것은 한 번 알리고 보통 일시정지로, 직접 멈춘 것은 조용히 그대로
+          if (auto) {
+            this.setAutoPause(cur.id, "manual", pausedAt);
+            this.changed();
+            try { this.onAutoResume?.({ resumed: false, awayMs }); } catch (e: any) { console.warn("[focus] onAutoResume:", e?.message ?? e); }
+          }
+          return this.view();
+        }
+        this.store.db.prepare("INSERT INTO focus_spans (session_id, start, end, open) VALUES (?, ?, ?, 1)").run(cur.id, at, now);
+        this.store.db.prepare("UPDATE focus_sessions SET paused = 0, seen = ?, auto_pause = NULL, auto_pause_at = NULL WHERE id = ?").run(now, cur.id);
+        this.changed();
+        try { this.onAutoResume?.({ resumed: true, awayMs }); } catch (e: any) { console.warn("[focus] onAutoResume:", e?.message ?? e); }
+        return this.view();
+      }
       this.store.db.prepare("INSERT INTO focus_spans (session_id, start, end, open) VALUES (?, ?, ?, 1)").run(cur.id, now, now);
-      this.store.db.prepare("UPDATE focus_sessions SET paused = 0, seen = ? WHERE id = ?").run(now, cur.id);
+      this.store.db.prepare("UPDATE focus_sessions SET paused = 0, seen = ?, auto_pause = NULL, auto_pause_at = NULL WHERE id = ?").run(now, cur.id);
       this.changed();
     }
     return this.view();
@@ -292,8 +355,11 @@ export class Focus {
       return { active: null, day: localDay(now), today: 0, now };
     }
   }
-  act(cmd: FocusCmd) {
-    return cmd === "start" ? this.start() : cmd === "pause" ? this.pause() : cmd === "resume" ? this.resume() : this.stop();
+  act(cmd: FocusCmd, body: { at?: unknown; reason?: unknown; auto?: unknown; trigger?: unknown } = {}) {
+    const at = typeof body?.at === "number" && Number.isFinite(body.at) && body.at > this.now() - PAUSE_AT_MAX_MS ? body.at : undefined;
+    const reason = (AUTO_PAUSE_REASONS as readonly unknown[]).includes(body?.reason) ? (body.reason as AutoPauseReason) : undefined;
+    const trigger = (RESUME_TRIGGERS as readonly unknown[]).includes(body?.trigger) ? (body.trigger as ResumeTrigger) : undefined;
+    return cmd === "start" ? this.start() : cmd === "pause" ? this.pause({ at, reason }) : cmd === "resume" ? this.resume({ at, auto: body?.auto === true, trigger }) : this.stop();
   }
 
   // ---- 보기 ----
@@ -308,7 +374,8 @@ export class Focus {
       active = { id: cur.id, startedAt: Number(cur.started), paused: !!cur.paused, baseMs, since: open ? Number(open.start) : null,
         seconds: Math.floor((baseMs + (open ? Math.max(0, now - open.start) : 0)) / 1000),
         goalSec: Number(cur.goal_ms) > 0 ? Math.round(Number(cur.goal_ms) / 1000) : null,
-        todo: cur.todo_id && cur.todo_title ? { id: String(cur.todo_id), title: String(cur.todo_title) } : null };
+        todo: cur.todo_id && cur.todo_title ? { id: String(cur.todo_id), title: String(cur.todo_title) } : null,
+        autoPaused: cur.paused && cur.auto_pause && AUTO_REASONS.includes(cur.auto_pause) ? String(cur.auto_pause) : null }; // 직접 멈춘 것(manual)은 null
     }
     const day = localDay(now);
     return { active, day, today: this.stats(day, day)?.total ?? 0, now };
@@ -336,7 +403,7 @@ export class Focus {
   report(from: string, to: string) {
     this.bridgeGap();
     const focus = this.stats(from, to);
-    return focus ? { ...focus, activity: activityStatistics(this.store.db, from, to, this.now()) } : undefined;
+    return focus ? { ...focus, activity: activityStatistics(this.store.db, from, to, this.now(), this.dayInfo) } : undefined;
   }
 
   private changed() {
@@ -360,8 +427,8 @@ export function focusDoneText(sec: number): string {
 export type FocusApi = {
   view(): unknown;
   stats(from: string, to: string): unknown | undefined; // 날짜가 틀리면 undefined → 400
-  act(cmd: FocusCmd): unknown;
+  act(cmd: FocusCmd, body?: { at?: unknown; reason?: unknown; auto?: unknown; trigger?: unknown }): unknown; // pause: at(멈춘 시각)·reason(저절로 멈춘 까닭) · resume: at(돌아온 시각)·auto(자동 다시 시작)·trigger(돌아옴 신호)
 };
 export function focusApi(f: Focus): FocusApi {
-  return { view: () => f.view(), stats: (from, to) => f.report(from, to), act: (cmd) => f.act(cmd) };
+  return { view: () => f.view(), stats: (from, to) => f.report(from, to), act: (cmd, body) => f.act(cmd, body) };
 }

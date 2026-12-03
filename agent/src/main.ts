@@ -57,7 +57,7 @@ import { featureBrain, NEEDS_CLAUDE_MCP, NEEDS_CODER, withMcpBrain } from "./fea
 import { mergePr } from "./fixer.ts";
 import { cleanupStaleCodexHomes } from "./codex-coder.ts";
 import { askBtw } from "./btw.ts";
-import { Focus, focusApi, focusDoneText } from "./focus.ts";
+import { Focus, focusApi, focusDoneText, focusDuration } from "./focus.ts";
 import { applyFocusOps, chipFocusTodo, focusAsk, isFocusAsk, setFocusPeek } from "./focus-ops.ts";
 import { brainAuthFailed, brainCreditNeeded, onBrainAuthChange } from "./providers.ts";
 import { briefingHours } from "./calendar.ts";
@@ -104,9 +104,22 @@ const store = new Store(cfg.dbPath);
 runs.attach(store.db); // 작업 세션 기록(세션 창)을 cy.db 에
 bus.activity.bindRuns(runs); // 돌고 있는 run(대화 제외) → 캐릭터 "공부 중"
 // 집중하기(포커스 타이머): 기록은 cy.db, 바뀌면 SSE focus · 그만하면 「N분 집중했어요」 말풍선. AI 없이도 돈다
-const focus = new Focus(store);
+// 통계: 그날이 일하는 날인가(근무 요일·공휴일·쉬는 날 — 설정을 바꾸면 다음 조회부터 바로)
+// 자동 다시 시작은 근무 시간(일하는 날 · 출근~퇴근)에만
+const focus = new Focus(store, {
+  dayInfo: (d) => dayInfo(workHoursOf(cfg as unknown as Record<string, unknown>), cfg.offDays ?? [], d),
+  canAutoResume: (at) => inWorkTime(workHoursOf(cfg as unknown as Record<string, unknown>), new Date(at)),
+});
 focus.onChange = (v) => bus.focusChanged(v);
 focus.onStop = (sec) => { if (sec > 0) bus.bubble({ id: "focus:done", text: focusDoneText(sec), kind: "done", ttlMs: 8000 }); };
+// 저절로 멈춤(자리 비움·잠금·너무 긴 구간) → 왜 멈췄는지 한 줄. 다시 시작은 사용자가
+focus.onAutoPause = (reason) => bus.bubble({ id: "focus:auto-pause", text: t(reason === "long" ? "say.focus_auto_pause_long" : reason === "idle" ? "say.focus_auto_pause_idle" : "say.focus_auto_pause_lock"), kind: "info" });
+// 돌아와서 저절로 다시 시작(멈춤 안내는 지운다) · 오래 비웠거나 근무 시간 밖이면 다시 시작하지 않았다고 한 번
+focus.onAutoResume = (r) => {
+  bus.clear("focus:auto-pause");
+  const away = focusDuration(Math.round(r.awayMs / 1000));
+  bus.bubble({ id: "focus:auto-resume", text: t(r.resumed ? "say.focus_auto_resume" : "say.focus_auto_resume_skip", { away }), kind: "info", ...(r.resumed ? { ttlMs: 8000 } : {}) });
+};
 focus.startTimer();
 setFocusPeek(() => focus.view()); // 채팅 프롬프트의 「집중하기」 줄
 // 일정 알림(설정 calendarAlert, 기본 10분 전): 오늘·내일 일정(커넥터 calendar: ICS·MCP, 읽기 전용). 30분마다·깨어날 때 다시 가져온다
