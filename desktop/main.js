@@ -68,6 +68,8 @@ const SQUIRREL = squirrelPlan({ platform: process.platform, argv: process.argv, 
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PERSONAL_BUILD = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).personalBuild === true;
+// 개인용 빌드가 아래에서 홈·포트를 채우기 전의 환경 — 「시험 실행(임시 홈·다른 포트)」 판정은 사용자가 직접 준 값으로만(loginPlan)
+const LAUNCH_ENV = { ...process.env };
 if (PERSONAL_BUILD) {
   process.env.CY_AGENT_HOME ??= path.join(os.homedir(), '.shisa-personal');
   process.env.CY_AGENT_PORT ??= '47834';
@@ -133,6 +135,9 @@ function writeSisa(data) {
   fs.writeFileSync(file, JSON.stringify(data), { mode: 0o600 });
 }
 
+// 고쳐 쓰려고 config.json 을 읽는다(BOM 제거 — 메모장으로 저장한 파일도). 없으면 ENOENT 를 던진다
+const readConfigForEdit = (file) => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, ''));
+
 // 시사 데몬이 읽는 설정(~/.cy-agent/config.json)에 연결을 넣는다. 다른 칸은 건드리지 않는다.
 // 파일이 깨져 있으면 아무것도 쓰지 않는다. 캘린더(gcal·outlook)는 여기서 쓰지 않는다(데몬이 시험 가져오기 뒤에 저장, addCalendar)
 function writeConnector(id) {
@@ -140,7 +145,7 @@ function writeConnector(id) {
   const file = path.join(home, 'config.json');
   let cfg = {};
   try {
-    cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+    cfg = readConfigForEdit(file);
     if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return false;
   } catch (err) {
     if (err?.code !== 'ENOENT') return false;
@@ -171,7 +176,7 @@ function editDaemonConfig(fn) {
   const file = path.join(home, 'config.json');
   let cfg = {};
   try {
-    cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+    cfg = readConfigForEdit(file);
     if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return null;
   } catch (err) {
     if (err?.code !== 'ENOENT') return null;
@@ -354,7 +359,7 @@ function writeBrainFile(patch) {
   const file = path.join(home, 'config.json');
   let cfg = {};
   try {
-    cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+    cfg = readConfigForEdit(file);
     if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return null;
   } catch (err) {
     if (err?.code !== 'ENOENT') return null;
@@ -477,16 +482,24 @@ function loadState() {
 }
 
 let saveTimer = null;
+function writeState() {
+  try {
+    fs.mkdirSync(path.dirname(statePath()), { recursive: true });
+    fs.writeFileSync(statePath(), JSON.stringify(state, null, 2));
+  } catch (e) {
+    if (DEBUG) console.error('[state] save failed', e);
+  }
+}
 function saveState() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try {
-      fs.mkdirSync(path.dirname(statePath()), { recursive: true });
-      fs.writeFileSync(statePath(), JSON.stringify(state, null, 2));
-    } catch (e) {
-      if (DEBUG) console.error('[state] save failed', e);
-    }
-  }, 300);
+  saveTimer = setTimeout(writeState, 300);
+}
+// 기다리던 저장을 지금 바로(윈도우 로그오프·종료는 300ms 를 기다려 주지 않는다)
+function flushState() {
+  if (!saveTimer) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  writeState();
 }
 
 // 렌더러 콘솔·로드 실패를 고리에 남긴다. 경고·오류는 항상, 일반 로그는 디버그일 때만 stdout.
@@ -2247,7 +2260,7 @@ async function startDaemonHost() {
 }
 
 // ---- 로그인할 때 자동 실행(app.setLoginItemSettings) — dmg 로 깐 앱만. 터미널 설치·개발·시험 실행은 건드리지 않는다 ----
-const loginPlan = () => loginItemPlan({ platform: process.platform, packaged: app.isPackaged, launchd: launchdPlist(), env: process.env, pref: state.openAtLogin });
+const loginPlan = () => loginItemPlan({ platform: process.platform, packaged: app.isPackaged, launchd: launchdPlist(), env: LAUNCH_ENV, pref: state.openAtLogin });
 // 윈도우 설치본은 Update.exe --processStart <exe> 로 등록(업데이트로 app-<ver> 폴더가 바뀌어도 남게). 맥은 {}
 const loginTarget = () => loginItemTarget({ platform: process.platform, packaged: app.isPackaged, execPath: process.execPath, exists: (p) => fs.existsSync(p) });
 
@@ -2370,18 +2383,14 @@ function handleSquirrel(plan) {
   }
 }
 
-// 윈도우 로그오프·종료: 오래 기다려 주지 않으니 집중 그만하기는 짧게(0.8초), 그다음 바로 데몬 끄기
+// 윈도우 로그오프·종료: OS 가 오래 기다려 주지 않는다 → 앱 상태를 바로 저장하고, 데몬에 끄기를 먼저 보낸다.
+// 집중 기록은 데몬이 꺼질 때 마지막 시각까지 저장하고(checkpoint), 다음에 켤 때 그 시각에 끝낸다(focus.ts recover) — 따로 그만하기를 기다리지 않는다
 function onSessionEnd() {
   quitting = true;
-  const stopDaemon = () => {
-    if (!daemonHost?.pid || daemonStopping) return;
-    daemonStopping = true;
-    Promise.resolve(daemonHost.stop()).catch(() => {});
-  };
-  if (lastFocus?.active && connected && !focusStopped) {
-    focusStopped = true;
-    Promise.resolve(post('/focus/stop', {}, 800)).catch(() => {}).finally(stopDaemon);
-  } else stopDaemon();
+  flushState();
+  if (!daemonHost?.pid || daemonStopping) return;
+  daemonStopping = true;
+  Promise.resolve(daemonHost.stop()).catch(() => {});
 }
 
 // ---- 시작 ----
@@ -2481,6 +2490,7 @@ if (SQUIRREL) {
   });
 
   app.on('before-quit', (e) => {
+    flushState(); // 창 위치·투어 같은 마지막 변경
     // 앞의 끄기가 집중 기록·데몬 끄기를 기다리는 중 — 여기서 그냥 끄면 데몬이 정리 없이 죽는다(process exit 의 kill)
     if (focusStopWait || daemonStopWait) { e.preventDefault(); return; }
     // 집중 중에 앱을 끄면 그때까지를 기록하고 끝낸다(데몬만 남아 혼자 세지 않게). 잠깐만 기다린다

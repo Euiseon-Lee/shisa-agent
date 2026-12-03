@@ -49,9 +49,11 @@ test('main.js 배선: 시작하자마자 Squirrel 이벤트면 Update.exe 만 �
   assert.ok(aumid > 0 && aumid < main.indexOf('if (SQUIRREL) {'));
 });
 
-test('main.js 배선: 윈도우 로그오프·종료(session-end)에도 집중 기록·데몬 끄기, 드래그는 크기까지 setBounds', () => {
+test('main.js 배선: 윈도우 로그오프·종료(session-end)에는 상태를 바로 저장하고 데몬 끄기를 먼저(집중은 데몬이 저장), 드래그는 크기까지 setBounds', () => {
   const main = readFileSync(new URL('../main.js', import.meta.url), 'utf8');
   assert.match(main, /if \(process\.platform === 'win32'\) win\?\.on\('session-end', onSessionEnd\);/);
-  assert.match(main, /function onSessionEnd\(\) \{[\s\S]*?post\('\/focus\/stop', \{\}, \d+\)[\s\S]*?daemonHost\.stop\(\)/);
+  const end = main.match(/function onSessionEnd\(\) \{[\s\S]*?\n\}/)?.[0] ?? '';
+  assert.match(end, /flushState\(\)[\s\S]*?daemonHost\.stop\(\)/);
+  assert.doesNotMatch(end, /\/focus\/stop/, '그만하기를 기다리다 OS 가 먼저 끄지 않게');
   assert.match(main, /win\.setBounds\(\{ x: p\.x - drag\.offX, y: p\.y - drag\.offY, \.\.\.SIZE \}\)/);
 });

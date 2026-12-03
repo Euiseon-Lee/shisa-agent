@@ -645,7 +645,8 @@ await purgeTrash();
 setInterval(purgeTrash, 24 * 60 * 60e3).unref();
 
 await ingest();
-bus.bubble({ id: "startup:greeting", transient: true, text: phraseVoice("hello", {}, `hello:${new Date().toISOString().slice(0, 10)}`, { mood: "excited" }), kind: "info", ttlMs: 8e3 });
+// 시작 인사는 하루 한 번(커넥터를 바꿔 데몬이 다시 켜지거나 앱을 다시 열 때마다 또 뜨던 것) — lunch.json 「hello」
+if (workAlerts.claimKey("hello")) bus.bubble({ id: "startup:greeting", transient: true, text: phraseVoice("hello", {}, `hello:${new Date().toISOString().slice(0, 10)}`, { mood: "excited" }), kind: "info", ttlMs: 8e3 });
 setInterval(ingest, cfg.ingestIntervalMin * 60e3);
 await health.check().catch(() => {}); // 첫 Slack 수집 전에 연결 상태부터
 slackTick();
