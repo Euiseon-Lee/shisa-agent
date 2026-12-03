@@ -5,10 +5,14 @@
 //  - 퇴근(leaveAlert, 기본 켬): 퇴근 10분 전부터 퇴근 시각 전까지 한 번 일정 알림(plan) 영상 + 퇴근 인사(local.leave, {mins} = 남은 분)
 // 자정을 넘기는 근무는 다루지 않는다(출근 < 퇴근, 퇴근 10분 전이 0시보다 앞이면 0시부터).
 // 하루 한 번은 파일(~/.cy-agent/lunch.json { last: 점심 날짜, start, leave, 날씨 알림 weatherMorning·weatherLeave·weather@HH:MM })에 남겨 같은 날 다시 켜도 또 뜨지 않는다.
+// 쉬는 날(offDays, 설정 창 「근무 시간」의 「쉬는 날」): 연차·휴가·임시공휴일처럼 근무 요일이지만 일하지 않는 날.
+// 「일하는 날」= 근무 요일 · 공휴일(KR_HOLIDAYS) 아님 · 쉬는 날 아님 — 출근·퇴근 인사, 할 일 알림, 정기 브리핑, 통계가 모두 이 하나를 본다(isWorkDay)
 import { readFileSync, mkdirSync } from "node:fs";
 import { stripBom, writeFileAtomic } from "./fs-atomic.ts";
 import { dirname } from "node:path";
+import { KR_HOLIDAYS } from "./calendar.ts";
 
+export type OffDay = { date: string; label?: string };
 export type WorkHours = {
   workStart: string; // "09:00"
   lunchTime: string; // "12:00"
@@ -17,9 +21,26 @@ export type WorkHours = {
   startAlert: boolean;
   lunchAlert: boolean;
   leaveAlert: boolean;
+  offDays: string[]; // 쉬는 날 "YYYY-MM-DD"(작은 것부터)
 };
+export const OFF_DAYS_MAX = 400;
+export const OFF_LABEL_MAX = 30;
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const realDay = (s: string) => { const [y, m, d] = s.split("-").map(Number); const t = new Date(y, m - 1, d); return t.getFullYear() === y && t.getMonth() === m - 1 && t.getDate() === d; };
+// 쉬는 날 목록 다듬기: 「YYYY-MM-DD」 또는 { date, label? }. 틀린 날짜는 버리고, 겹치면 하나, 날짜순. 배열이 아니면 null
+export function cleanOffDays(v: unknown): OffDay[] | null {
+  if (!Array.isArray(v)) return null;
+  const by = new Map<string, OffDay>();
+  for (const x of v) {
+    const date = typeof x === "string" ? x : x && typeof x === "object" ? (x as any).date : undefined;
+    if (typeof date !== "string" || !DAY_RE.test(date) || !realDay(date)) continue;
+    const raw = x && typeof x === "object" && typeof (x as any).label === "string" ? (x as any).label.trim().slice(0, OFF_LABEL_MAX) : "";
+    by.set(date, raw ? { date, label: raw } : { date });
+  }
+  return [...by.values()].sort((a, b) => a.date.localeCompare(b.date)).slice(-OFF_DAYS_MAX);
+}
 export const WORK_DEFAULTS: Readonly<WorkHours> = Object.freeze({
-  workStart: "09:00", lunchTime: "12:00", workEnd: "18:00", workDays: [1, 2, 3, 4, 5], startAlert: true, lunchAlert: true, leaveAlert: true,
+  workStart: "09:00", lunchTime: "12:00", workEnd: "18:00", workDays: [1, 2, 3, 4, 5], startAlert: true, lunchAlert: true, leaveAlert: true, offDays: [],
 });
 export const LEAVE_BEFORE_MIN = 10; // 퇴근 몇 분 전에 인사할지
 export const LUNCH_SPAN_MIN = 60; // 점심 시각부터 이만큼 안에 한 번
@@ -46,6 +67,7 @@ export function workHoursOf(f: Record<string, unknown> = {}): WorkHours {
     lunchTime: isHhmm(f.lunchTime) ? f.lunchTime : WORK_DEFAULTS.lunchTime,
     workDays: cleanDays(f.workDays) ?? [...WORK_DEFAULTS.workDays],
     startAlert: alertOf(f.startAlert), lunchAlert: alertOf(f.lunchAlert), leaveAlert: alertOf(f.leaveAlert),
+    offDays: (cleanOffDays(f.offDays) ?? []).map((o) => o.date),
   };
 }
 
@@ -61,9 +83,27 @@ export function inWindow(kind: WorkAlert, wh: Pick<WorkHours, "workStart" | "lun
   if (kind === "lunch") { const l = minutesOf(wh.lunchTime); return m >= l && m < l + LUNCH_SPAN_MIN; }
   return m >= Math.max(0, end - LEAVE_BEFORE_MIN) && m < end;
 }
-export const isWorkDay = (wh: Pick<WorkHours, "workDays">, now: Date) => wh.workDays.includes(now.getDay());
+// 일하는 날인가: 근무 요일이고, 공휴일·쉬는 날이 아님. day 는 Date 또는 로컬 "YYYY-MM-DD"
+export function isWorkDay(wh: Pick<WorkHours, "workDays"> & Partial<Pick<WorkHours, "offDays">>, day: Date | string): boolean {
+  const ymd = typeof day === "string" ? day : localDay(day);
+  const [y, m, d] = ymd.split("-").map(Number);
+  if (!wh.workDays.includes(new Date(y, m - 1, d).getDay())) return false;
+  return !(ymd in KR_HOLIDAYS) && !(wh.offDays ?? []).includes(ymd);
+}
+// 통계용 그날 정보: 일하는 날인가 + 쉬는 까닭 이름(공휴일 이름·쉬는 날 이름표). 주말은 이름 없이 workday:false
+export function dayInfo(wh: Pick<WorkHours, "workDays">, offDays: readonly OffDay[], ymd: string): { workday: boolean; offLabel?: string } {
+  const off = offDays.find((o) => o.date === ymd);
+  const workday = isWorkDay({ workDays: wh.workDays, offDays: offDays.map((o) => o.date) }, ymd);
+  if (workday) return { workday };
+  const label = off ? (off.label || undefined) : KR_HOLIDAYS[ymd];
+  return label ? { workday, offLabel: label } : { workday };
+}
+// 지금 근무 시간 안인가(일하는 날 · 출근~퇴근) — 정기 브리핑
+export function inWorkTime(wh: WorkHours, now: Date): boolean {
+  return isWorkDay(wh, now) && inWindow("start", wh, now);
+}
 // 퇴근까지 남은 분(올림). 근무일 퇴근 전이 아니면 null
-export function minsToLeave(wh: Pick<WorkHours, "workEnd" | "workDays">, now: Date): number | null {
+export function minsToLeave(wh: Pick<WorkHours, "workEnd" | "workDays"> & Partial<Pick<WorkHours, "offDays">>, now: Date): number | null {
   if (!isWorkDay(wh, now)) return null;
   const left = minutesOf(wh.workEnd) * 60 - (nowMin(now) * 60 + now.getSeconds());
   return left > 0 ? Math.ceil(left / 60) : null;

@@ -121,6 +121,12 @@ export function sanitizeSettingsPatch(p) {
     if (typeof p[k] !== 'boolean') return null;
     out[k] = p[k];
   }
+  // 쉬는 날: 목록 통째로([{ date, label? }], 빈 목록 = 모두 뺌)
+  if (p.offDays !== undefined) {
+    const o = cleanOffDays(p.offDays);
+    if (!o) return null;
+    out.offDays = o;
+  }
   // 날씨 알리미: { place?: {...} | null, morning?, leave?, times? } — 준 칸만
   if (p.weather !== undefined) {
     const w = cleanWeatherPatch(p.weather);
@@ -166,6 +172,45 @@ export function workDaysNext(list, day, on) {
   if (!next.length) return { error: t('settings.work_days_err') };
   return { workDays: next };
 }
+// ---- 쉬는 날(GET /settings offDays — 데몬 agent/src/work-hours.ts cleanOffDays 와 같은 규칙) ----
+// 연차나 임시공휴일처럼 쉬는 날. 그날은 인사, 할 일 알림, 정기 브리핑을 쉬고 통계 평균에서 빠진다
+export const OFF_DAYS_MAX = 400;
+export const OFF_LABEL_MAX = 30;
+export const OFF_RANGE_MAX = 31; // 한 번에 넣는 기간(휴가) 최대 일수
+const realDay = (s) => {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  const x = new Date(y, m - 1, d);
+  return x.getFullYear() === y && x.getMonth() === m - 1 && x.getDate() === d;
+};
+export function cleanOffDays(v) {
+  if (!Array.isArray(v)) return null;
+  const by = new Map();
+  for (const x of v) {
+    const date = typeof x === 'string' ? x : x && typeof x === 'object' ? x.date : undefined;
+    if (!realDay(date)) continue;
+    const label = x && typeof x === 'object' && typeof x.label === 'string' ? x.label.trim().slice(0, OFF_LABEL_MAX) : '';
+    by.set(date, label ? { date, label } : { date });
+  }
+  return [...by.values()].sort((a, b) => a.date.localeCompare(b.date)).slice(-OFF_DAYS_MAX);
+}
+const nextDay = (s) => { const [y, m, d] = s.split('-').map(Number); const x = new Date(y, m - 1, d + 1); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+// 쉬는 날 더하기: from(~to) 날짜들을 이름표와 함께 → { offDays } | { error }. 이미 있는 날은 이름표만 바꾼다
+export function offDaysAdd(list, from, to, label = '') {
+  if (!realDay(from) || (to && !realDay(to))) return { error: t('settings.off_bad_date') };
+  const end = to || from;
+  if (end < from) return { error: t('settings.off_bad_range') };
+  const add = [];
+  for (let d = from; d <= end; d = nextDay(d)) {
+    add.push({ date: d, label });
+    if (add.length > OFF_RANGE_MAX) return { error: t('settings.off_too_long', { n: OFF_RANGE_MAX }) };
+  }
+  return { offDays: cleanOffDays([...(cleanOffDays(list) ?? []), ...add]) };
+}
+export function offDaysRemove(list, date) {
+  return (cleanOffDays(list) ?? []).filter((o) => o.date !== date);
+}
+
 // 시각 하나 바꾸기 → { patch } | { error }. 출근은 퇴근보다 앞
 export function workTimeNext(view, key, value) {
   if (!okHhmm(value)) return { error: t('settings.work_time_err') };

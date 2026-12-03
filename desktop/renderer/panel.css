@@ -1768,6 +1768,10 @@ button.ai-add { align-self: flex-start; }
 .activity-day:hover:not(:disabled) .activity-date{font-weight:700}
 .activity-day.selected{border-color:#8b76ff;background:#f5f2ff}
 .activity-day.future{opacity:.45}
+/* 쉬는 날(주말·공휴일·연차)에 기록이 없으면 흐리게 — 평균에 안 센다 */
+.activity-day.offday{opacity:.5}
+.activity-day.offday .activity-value{color:var(--muted, #888);font-size:11px}
+.stats-basis{margin:-12px 2px 16px} /* 요약 카드(margin-bottom 20px) 바로 아래 */
 .activity-value{height:20px;line-height:20px;font-size:12px;white-space:nowrap}
 .activity-track{display:flex;align-items:flex-end;height:90px;width:55%;max-width:36px;background:#f4f2f8;border-radius:5px;overflow:hidden}
 .activity-bar{width:100%;background:#9b87ff;border-radius:5px 5px 0 0}

@@ -2,6 +2,7 @@ import { metricLabel } from './metric-label.js';
 import { numericDate, dateRange } from '../src/date-format.js';
 import { calendarToolbar } from './calendar-toolbar.js';
 import { localDay, rangeOf, shiftAnchor, monthGrid, addDays, parseDay, fmtDuration } from '../src/focus.js';
+import { statsSummary, statsBasisText, isOffDay, hasRecord } from '../src/stats-days.js';
 
 // Both charts and the detail card share one range and one selected date.
 export function createStatisticsView({h,cy,root}) {
@@ -74,20 +75,24 @@ export function createStatisticsView({h,cy,root}) {
         h('div.activity-scroll',{role:'region','aria-label':title+' 날짜별 기록',tabindex:'0'},h('div.activity-grid.focus-grid.'+period,null,cells.map(date=>{
           if(!date)return h('div.activity-placeholder',{'aria-hidden':'true'});
           const d=byDay.get(date), future=date>now, value=(d?.amSeconds||0)+(d?.pmSeconds||0);
-          const valueText=future||!data?'':fmtDuration(value);
-          return h('button.activity-day'+(date===picked?'.selected':'')+(future?'.future':''),{type:'button',disabled:future||!data,'data-stat-date':date,'data-chart':kind,'aria-pressed':String(date===picked),'aria-label':label(date)+(future?'':` ${valueText}`)+(!future&&data?` 8시간 기준 ${Math.round(value/focusMax*1000)/10}%`:'')+(period==='month'&&!future&&data?` 완료 ${d?.completed.length||0}개`:''),onclick:()=>{picked=date;draw();}},
-            donut(d,future||!data),h('span.activity-value',{text:valueText}),
+          // 쉬는 날(주말·공휴일·연차)인데 기록이 없으면 흐리게 — 평균에도 안 센다
+          const rest=!!data&&!future&&isOffDay(d)&&!hasRecord(d), restText=rest?(d.offLabel||'쉬는 날'):'';
+          const valueText=future||!data?'':rest?restText:fmtDuration(value);
+          return h('button.activity-day'+(date===picked?'.selected':'')+(future?'.future':'')+(rest?'.offday':''),{type:'button',disabled:future||!data,'data-stat-date':date,'data-chart':kind,'aria-pressed':String(date===picked),title:d?.offLabel||undefined,'aria-label':label(date)+(future?'':` ${valueText}`)+(!future&&data&&!rest?` 8시간 기준 ${Math.round(value/focusMax*1000)/10}%`:'')+(period==='month'&&!future&&data?` 완료 ${d?.completed.length||0}개`:''),onclick:()=>{picked=date;draw();}},
+            donut(d,future||!data||rest),h('span.activity-value',{text:valueText}),
             period==='month'?h('span.activity-month-focus',{text:future||!data?'':`완료 ${d?.completed.length||0}개`}):null,h('span.activity-date',{text:label(date)}));
         }))));
     }
-    const d=byDay.get(picked), completed=days.reduce((n,d)=>n+d.completed.length,0), focus=days.reduce((n,d)=>n+d.amSeconds+d.pmSeconds,0);
+    const d=byDay.get(picked), sum=statsSummary(days,now), completed=sum.completed, focus=sum.focus;
     const list=(title,items,empty)=>h('section.activity-task-list',null,h('h4',{text:`${title} ${items.length}개`}),items.length?h('ul',null,items.map(t=>h('li',null,h('span',{text:t.title}),t.doneAt?h('time.muted.small',{text:new Date(t.doneAt).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',hour12:false})}):null))):h('p.muted.small',{text:empty}));
     root.replaceChildren(
       calendarToolbar({h,stat:true,title:period==='month'?`${Number(r.from.slice(0,4))}년 ${Number(r.from.slice(5,7))}월`:dateRange(r.from,r.to,{long:true}),
         today:'오늘',previous:'이전 기간',next:'다음 기간',viewLabel:'통계 기간',views:[{id:'week',label:'주'},{id:'month',label:'월'}],view:period,
         onToday:()=>{picked=now;change(period,now);},onPrevious:()=>change(period,shiftAnchor(period,anchor,-1)),onNext:()=>change(period,shiftAnchor(period,anchor,1)),
         onView:p=>change(p,picked),nextDisabled:rangeOf(period,shiftAnchor(period,anchor,1)).from>now}),
-      pending?h('p.muted.small',{role:'status',text:'기록을 불러오고 있어요.'}):error?h('div',{role:'alert'},h('span',{text:error}),button('다시 시도',refresh)):h('div.stats-metrics',null,metric('총 완료 개수',`${completed}개`),metric('총 집중 시간',fmtDuration(focus)),metric('집중 기록이 있는 날',`${days.filter(d=>d.amSeconds+d.pmSeconds>0).length}일`),metric('하루 평균 집중 시간',fmtDuration(Math.floor(focus/Math.max(1,days.filter(d=>d.date<=now).length))))),
+      // 요약 카드(.stats-metrics)는 #sec-statistics 바로 아래여야 좁은 창 배치(panel.css 「> .stats-metrics」)가 먹는다 — 감싸지 않고 기준 줄은 형제로
+      ...(pending?[h('p.muted.small',{role:'status',text:'기록을 불러오고 있어요.'})]:error?[h('div',{role:'alert'},h('span',{text:error}),button('다시 시도',refresh))]:[h('div.stats-metrics',null,metric('총 완료 개수',`${completed}개`),metric('총 집중 시간',fmtDuration(focus)),metric('집중 기록이 있는 날',`${sum.focusDays}일`),metric('하루 평균 집중 시간',fmtDuration(sum.avg))),
+        h('p.muted.small.stats-basis',{text:statsBasisText(sum)})]),
       period==='month'?chart('focus','월간 활동 기록'):completionChart(),...(period==='month'?[]:[chart('focus','집중 기록')]),
       h('section.card.activity-detail',{'aria-label':'일별 기록'},h('h3',{text:`${numericDate(picked,{weekday:true})} 하루 기록`}),h('p.muted.small',{text:'위 기록에서 날짜를 선택하면 해당 날짜의 기록을 볼 수 있어요.'}),
         !d?h('p.muted',{text:pending?'기록을 불러오고 있어요.':'기록을 불러온 뒤 확인할 수 있어요.'}):h('div',null,

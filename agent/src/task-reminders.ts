@@ -1,7 +1,7 @@
 import type {Store,Todo} from './store.ts';
 import {todayReminderOf, type TodayReminder} from './daily-plan.ts';
-import {workHoursOf,minutesOf,LEAVE_BEFORE_MIN} from './work-hours.ts';
-import {localDate,KR_HOLIDAYS} from './calendar.ts';
+import {workHoursOf,minutesOf,isWorkDay,LEAVE_BEFORE_MIN} from './work-hours.ts';
+import {localDate} from './calendar.ts';
 import {addScheduleDays,scheduledViewDate} from './todo-schedule.ts';
 import {todoListMd, type TodoLike, type TodoDateTone} from './reactions.ts';
 import {language} from './lang.ts';
@@ -59,7 +59,7 @@ export class TaskReminders {
   const fire=(kind:TaskReminderKind,key:string)=>{
    if(this.claim(`${day}:${key}`,day)) {const notice=this.summary(kind,day,tasks);if(notice)out.push(notice);}
   };
-  if(wh.workDays.includes(now.getDay()) && !(day in KR_HOLIDAYS) && minute>=start && minute<end) {
+  if(isWorkDay(wh,day) && minute>=start && minute<end) { // 일하는 날(공휴일·쉬는 날 빼고, work-hours.ts)
    const leaving=minute>=Math.max(start,end-LEAVE_BEFORE_MIN);
    if(leaving && cfg.workEnd) fire('end','end');
    else if(!leaving && cfg.workStart) fire('start','start');

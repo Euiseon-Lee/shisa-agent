@@ -12,7 +12,7 @@ import { autoMergeList } from "./auto-merge.ts";
 import { todayReminderOf, type TodayReminder } from "./daily-plan.ts";
 import { isNewStyle, onboardedOf, readSessionsOf } from "./onboarding.ts";
 import { calendarAlertOf, type CalendarAlertConfig } from "./calendar-alert.ts";
-import { workHoursOf } from "./work-hours.ts";
+import { cleanOffDays, workHoursOf, type OffDay } from "./work-hours.ts";
 import { weatherOf, type WeatherConfig } from "./weather.ts";
 import { stripBom } from "./fs-atomic.ts";
 import { t as tr } from "./i18n.ts";
@@ -63,6 +63,8 @@ export type Config = {
   workDays?: number[];
   startAlert?: boolean;
   leaveAlert?: boolean;
+  // 쉬는 날(연차·휴가·임시공휴일): 근무 요일이어도 일하지 않는 날. 인사·알림·정기 브리핑을 쉬고 통계 평균에서 뺀다(work-hours.ts isWorkDay)
+  offDays?: OffDay[];
   // 날씨 알리미(설정 창 「날씨」, weather.ts): 고른 지역(없으면 꺼짐)·출근 후 브리핑 다음·퇴근 20분 전·정한 시각. loadConfig 는 늘 채운다
   weather?: WeatherConfig;
   // 캐릭터(characters.ts id). 없거나 모르는 값이면 시사
@@ -325,6 +327,7 @@ export function loadConfig(env = process.env, file: FileConfig = readFileConfig(
     calendarAlert: calendarAlertOf(f.calendarAlert),
     weather: weatherOf(f.weather),
     ...workHoursOf(f), // lunchAlert·workStart·lunchTime·workEnd·workDays·startAlert·leaveAlert
+    offDays: cleanOffDays(f.offDays) ?? [], // 이름표까지(설정 창). workHoursOf 는 날짜만 읽는다
     ...(typeof f.character === "string" && f.character ? { character: f.character } : {}),
     ...(isLang(f.language) ? { language: f.language } : {}),
     kgModel: env.CY_AGENT_KG_MODEL ?? (f.kgModel as string) ?? (env.CY_AGENT_MODEL_LIGHT ?? (f.models as any)?.light ?? "claude-haiku-5-5"),

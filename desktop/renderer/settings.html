@@ -131,6 +131,17 @@
       </div>
       <p class="hint" data-i18n="settings.work_note">출근 시각 이후에는 아침 인사를, 점심 시각부터 1시간 이내에는 점심 영상과 함께 알림을 전해요. 퇴근 10분 전에는 일정 알림 영상으로 퇴근을 안내해요. 각 알림은 하루에 한 번만 표시되며, 앱을 다시 실행해도 반복되지 않아요.</p>
       <div id="work-err" class="ph-err" role="status"></div>
+      <h3 data-i18n="settings.off_title">쉬는 날</h3>
+      <p class="hint" data-i18n="settings.off_hint">연차처럼 근무 요일이지만 쉬는 날을 설정해요. 그날은 출근 인사, 할 일 알림, 정기 브리핑을 쉬고 통계의 평균과 일수에서도 빠져요. 법정 공휴일과 대체공휴일은 따로 설정하지 않아도 되지만, 임시공휴일은 미리 알 수 없어서 직접 설정해 주세요.</p>
+      <div class="gl-add off-add">
+        <input id="off-from" type="date" data-i18n-aria-label="settings.off_from_aria" aria-label="쉬는 날(시작)">
+        <span class="faint">~</span>
+        <input id="off-to" type="date" data-i18n-aria-label="settings.off_to_aria" aria-label="쉬는 날(끝, 하루면 비움)">
+        <input id="off-label" type="text" data-i18n-placeholder="settings.off_label_ph" data-i18n-aria-label="settings.off_label_aria" placeholder="이름 (예: 연차)" aria-label="쉬는 날 이름">
+        <button id="off-add" type="button" class="primary" data-i18n="settings.add">추가</button>
+      </div>
+      <div id="off-list"></div>
+      <div id="off-err" class="ph-err" role="status"></div>
     </section>
 
     <section class="card" aria-labelledby="h-weather">

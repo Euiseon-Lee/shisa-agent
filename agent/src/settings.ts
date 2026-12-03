@@ -4,7 +4,7 @@
 // config.json 의 다른 키(토큰·repoRoots…)는 그대로 둔다. 쓰기는 임시 파일 → rename(원자적). 파일이 깨져 있으면 덮어쓰지 않는다.
 import { todayReminderOf, validateTodayReminder, type TodayReminder } from "./daily-plan.ts";
 import { calendarAlertOf, validateCalendarAlert, type CalendarAlertConfig } from "./calendar-alert.ts";
-import { cleanDays, isHhmm, minutesOf, workHoursOf } from "./work-hours.ts";
+import { cleanDays, cleanOffDays, isHhmm, minutesOf, workHoursOf, type OffDay } from "./work-hours.ts";
 import { ATTRIBUTION, mergeWeather, validateWeather, weatherOf, type WeatherConfig, type WeatherPatch } from "./weather.ts";
 import { readFileSync, mkdirSync, existsSync } from "node:fs";
 import { stripBom, writeFileAtomic } from "./fs-atomic.ts";
@@ -68,6 +68,7 @@ export type SettingsView = {
   lunchAlert: boolean; // 점심시간 알림(점심 시각부터 한 시간 안에 하루 한 번, 기본 켬)
   // 근무 시간(work-hours.ts): 출근·점심·퇴근 HH:MM, 요일(0 일~6 토), 출근 인사·퇴근 10분 전 인사
   workStart: string; lunchTime: string; workEnd: string; workDays: number[]; startAlert: boolean; leaveAlert: boolean;
+  offDays: OffDay[]; // 쉬는 날(연차·휴가·임시공휴일)
   // 날씨 알리미(weather.ts): 고른 지역(null = 꺼짐)·출근 후 브리핑 다음·퇴근 20분 전·정한 시각 + 출처(Open-Meteo)
   weather: WeatherConfig & { attribution: typeof ATTRIBUTION };
   // 뇌: 키는 절대 내보내지 않는다 — 있나 없나만
@@ -107,6 +108,7 @@ export type SettingsPatch = {
   calendarAlert?: CalendarAlertConfig;
   lunchAlert?: boolean;
   workStart?: string; lunchTime?: string; workEnd?: string; workDays?: number[]; startAlert?: boolean; leaveAlert?: boolean;
+  offDays?: OffDay[]; // 목록 통째로
   weather?: WeatherPatch; // 날씨: 준 칸만 바꾼다(place: null = 지역 지우기 → 날씨 꺼짐)
   character?: CharacterId;
   language?: Lang;
@@ -127,7 +129,7 @@ export class ConfigFileError extends Error {}
 export function validatePatch(body: unknown, cfg: Pick<Config, "models">): SettingsPatch {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new SettingsError("json object required");
   const b = body as Record<string, unknown>;
-  for (const k of Object.keys(b)) if (!["models", "brainModels", "briefing", "phrases", "autoMerge", "brain", "user", "repoRoots", "todayReminder", "onboarded", "readSessions", "calendarAlert", "lunchAlert", "workStart", "lunchTime", "workEnd", "workDays", "startAlert", "leaveAlert", "weather", "character", "coding", "language"].includes(k)) throw new SettingsError(`unknown key: ${k}`);
+  for (const k of Object.keys(b)) if (!["models", "brainModels", "briefing", "phrases", "autoMerge", "brain", "user", "repoRoots", "todayReminder", "onboarded", "readSessions", "calendarAlert", "lunchAlert", "workStart", "lunchTime", "workEnd", "workDays", "startAlert", "leaveAlert", "offDays", "weather", "character", "coding", "language"].includes(k)) throw new SettingsError(`unknown key: ${k}`);
   const out: SettingsPatch = {};
   if (b.models !== undefined) {
     if (!b.models || typeof b.models !== "object" || Array.isArray(b.models)) throw new SettingsError("models must be an object");
@@ -211,6 +213,11 @@ export function validatePatch(body: unknown, cfg: Pick<Config, "models">): Setti
     if (!d) throw new SettingsError(tr("status.bad_days"));
     if (!d.length) throw new SettingsError(tr("status.no_days"));
     out.workDays = d;
+  }
+  if (b.offDays !== undefined) {
+    const o = cleanOffDays(b.offDays);
+    if (!o) throw new SettingsError("offDays must be a list of { date: YYYY-MM-DD, label? }");
+    out.offDays = o;
   }
   for (const k of ["onboarded", "readSessions", "lunchAlert", "startAlert", "leaveAlert"] as const) {
     if (b[k] === undefined) continue;
@@ -375,6 +382,7 @@ export function mergeConfigFile(path: string, patch: SettingsPatch): void {
   if (patch.calendarAlert) next.calendarAlert = patch.calendarAlert; // [] 도 그대로 쓴다(끔)
   if (patch.lunchAlert !== undefined) next.lunchAlert = patch.lunchAlert;
   for (const k of ["workStart", "lunchTime", "workEnd", "workDays", "startAlert", "leaveAlert"] as const) if (patch[k] !== undefined) next[k] = patch[k];
+  if (patch.offDays) next.offDays = patch.offDays; // [] 도 그대로(모두 뺌)
   if (patch.weather) {
     const w = mergeWeather(weatherOf(cur.weather), patch.weather);
     next.weather = { ...(w.place ? { place: w.place } : {}), morning: w.morning, leave: w.leave, times: w.times };
@@ -451,6 +459,7 @@ export class Settings {
       todayReminder: todayReminderOf(c.todayReminder),
       calendarAlert: calendarAlertOf(c.calendarAlert),
       ...workHoursOf(c as unknown as Record<string, unknown>), // lunchAlert·근무 시간(새 배열이라 그대로 내보낸다)
+      offDays: (c.offDays ?? []).map((o) => ({ ...o })), // 이름표까지
       weather: { ...weatherOf(c.weather), attribution: ATTRIBUTION },
       brain: {
         provider: c.brain?.provider ?? "claude-code", model: roleModel(c, "general") ?? "",
@@ -517,6 +526,7 @@ export class Settings {
     if (patch.lunchAlert !== undefined) this.cfg.lunchAlert = patch.lunchAlert; // main 이 1분마다 cfg 를 읽으니 바로
     for (const k of ["workStart", "lunchTime", "workEnd", "startAlert", "leaveAlert"] as const) if (patch[k] !== undefined) (this.cfg as any)[k] = patch[k];
     if (patch.workDays) this.cfg.workDays = [...patch.workDays];
+    if (patch.offDays) this.cfg.offDays = patch.offDays.map((o) => ({ ...o })); // 인사·알림·브리핑이 매번 cfg 를 읽으니 바로
     if (patch.weather) this.cfg.weather = mergeWeather(weatherOf(this.cfg.weather), patch.weather); // main 이 1분마다 cfg 를 읽으니 바로
     if (patch.calendarAlert) this.cfg.calendarAlert = { minutesBefore: [...patch.calendarAlert.minutesBefore] }; // CalendarSync 가 확인할 때마다 cfg 를 읽으니 바로
     if (patch.language) { this.cfg.language = patch.language; setLanguage(patch.language); } // 이름·대사·AI 답 언어가 바로(main 이 SSE characters·state 로 앱에 알린다)

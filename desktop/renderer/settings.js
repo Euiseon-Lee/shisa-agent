@@ -11,7 +11,7 @@ import {
   repoSlugFrom, autoMergeNext, needsSetupHint, localReadView,
   REMINDER_DEFAULT, REMINDER_HOURS, cleanReminder, parseTimes, reminderSummary,
   ALERT_DEFAULT, cleanCalendarAlert, alertMinutesNext, parseAlertMinutes, alertChoices, alertTimeLabel,
-  workHoursView, workDaysNext, workTimeNext, WORK_DAY_ORDER, DAY_LABEL,
+  workHoursView, workDaysNext, workTimeNext, WORK_DAY_ORDER, DAY_LABEL, cleanOffDays, offDaysAdd, offDaysRemove,
   weatherView, weatherTimesNext, weatherSummary,
 } from '../src/settings.js';
 import { createPlaceSearch } from '../src/weather-search.js';
@@ -1030,7 +1030,51 @@ function renderWork() {
     lab.append(cb, document.createTextNode(DAY_LABEL[d]));
     box.append(lab);
   }
+  renderOffDays();
 }
+// 쉬는 날: 오늘부터 앞으로 것은 위에, 지난 것은 접어서(통계에서 빼려고 지난 날도 넣을 수 있다)
+const localYmd = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function offRow(o) {
+  const row = el('div', 'gl-row am-row');
+  const del = el('button', 'small ghost gl-del', t('settings.remove'));
+  del.type = 'button';
+  del.addEventListener('click', async () => {
+    del.disabled = true;
+    if (await save({ offDays: offDaysRemove(settings.offDays, o.date) })) renderOffDays();
+    else del.disabled = false;
+  });
+  const [y, m, d] = o.date.split('-').map(Number);
+  const wd = DAY_LABEL[new Date(y, m - 1, d).getDay()];
+  row.append(el('span', 'gl-text', `${o.date} (${wd})${o.label ? `  ${o.label}` : ''}`), del);
+  return row;
+}
+function renderOffDays() {
+  const box = $('off-list');
+  if (!box || !settings) return;
+  box.replaceChildren();
+  const list = cleanOffDays(settings.offDays) ?? [];
+  const today = localYmd();
+  const ahead = list.filter((o) => o.date >= today), past = list.filter((o) => o.date < today).reverse();
+  if (!list.length) box.append(el('div', 'faint', t('settings.off_empty')));
+  for (const o of ahead) box.append(offRow(o));
+  if (past.length) {
+    const det = el('details', 'off-past');
+    det.append(el('summary', 'faint', t('settings.off_past', { n: past.length })));
+    for (const o of past) det.append(offRow(o));
+    box.append(det);
+  }
+}
+async function addOffDays() {
+  $('off-err').textContent = '';
+  const r = offDaysAdd(settings?.offDays, $('off-from').value, $('off-to').value, $('off-label').value);
+  if (r.error) { $('off-err').textContent = r.error; return; }
+  $('off-add').disabled = true;
+  const ok = await save({ offDays: r.offDays });
+  $('off-add').disabled = false;
+  if (ok) { $('off-from').value = ''; $('off-to').value = ''; $('off-label').value = ''; renderOffDays(); flash(t('settings.off_added')); }
+}
+$('off-add').addEventListener('click', addOffDays);
+$('off-label').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addOffDays(); } });
 for (const [id, k] of [['work-start', 'workStart'], ['work-lunch', 'lunchTime'], ['work-end', 'workEnd']]) {
   $(id).addEventListener('change', async (e) => {
     $('work-err').textContent = '';

@@ -3,7 +3,7 @@ import { installFileLog, stallLag } from "./log.ts";
 import { loadConfig } from "./config.ts";
 import {TaskReminders} from './task-reminders.ts';
 import { localAsk, localLine } from "./local-mode.ts";
-import { LEAVE_BEFORE_MIN, WorkAlerts, minsToLeave, workHoursOf } from "./work-hours.ts";
+import { LEAVE_BEFORE_MIN, WorkAlerts, dayInfo, inWorkTime, minsToLeave, workHoursOf } from "./work-hours.ts";
 import { Weather, setWeatherPeek, weatherDue, weatherLine, weatherOf } from "./weather.ts";
 import { failText as weatherFailText, noPlaceText as weatherNoPlaceText, sourceNote as weatherSourceNote, weatherText } from "./weather-say.ts";
 import { Store } from "./store.ts";
@@ -544,7 +544,10 @@ const brief = asRoutine(safe("briefing", async () => {
   await agent.runBriefing();
 })); // 정기 작업(세션 창 "정기 작업" 묶음). 패널 "지금 브리핑"(bus briefing)은 사용자 작업
 // 재시작·재연결 때: 마지막 브리핑이 briefingIntervalMin 안이면 건너뛴다(재시작마다 브리핑 → 같은 할 일이 되살아나던 것)
+// 근무 시간(설정 창 「근무 시간」 — 일하는 날 · 출근~퇴근, 공휴일·쉬는 날 빼고) 밖이면 정기 브리핑은 안 한다(주말·밤에 켜도 모델 비용 없음)
+const briefingWindow = () => inWorkTime(workHoursOf(cfg as unknown as Record<string, unknown>), new Date());
 const briefIfDue = (why: string) => {
+  if (!briefingWindow()) { console.log(`[briefing] ${why} — 근무 시간 밖이라 건너뜀`); return; }
   if (briefingDue(store.latestBriefing(), cfg.briefingIntervalMin)) return brief();
   console.log(`[briefing] ${why} — 마지막 브리핑이 ${cfg.briefingIntervalMin}분 안이라 건너뜀`);
 };
@@ -657,8 +660,8 @@ const healthTick = asRoutine(safe("mcp-health", async () => {
 }));
 healthTick();
 setInterval(healthTick, 2 * 60e3);
-// 평일 업무시간(이 맥의 시간대로 9~19시)에만 정기 브리핑
-setInterval(() => { if (briefingHours(new Date())) brief(); }, cfg.briefingIntervalMin * 60e3);
+// 근무 시간에만 정기 브리핑. 방금(간격의 절반 안) 새로고침·지금 브리핑을 했으면 이번 차례는 건너뛴다(같은 브리핑 두 번)
+setInterval(() => { if (briefingWindow() && briefingDue(store.latestBriefing(), cfg.briefingIntervalMin / 2)) brief(); }, cfg.briefingIntervalMin * 60e3);
 setTimeout(() => briefIfDue("시작"), 5e3);
 
 // 설치 마법사를 막 마쳤을 때(PUT /settings onboarded: true): 시작할 때 하던 첫 정리를 지금 한 번

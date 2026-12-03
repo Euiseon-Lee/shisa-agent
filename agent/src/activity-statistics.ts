@@ -25,7 +25,9 @@ export function installActivityTracking(db: DatabaseSync) {
 const dateKey=(ms:number)=>{const d=new Date(ms);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
 const startOf=(day:string)=>{const [y,m,d]=day.split('-').map(Number);return new Date(y,m-1,d).getTime();};
 const nextDay=(ms:number)=>{const d=new Date(ms);return new Date(d.getFullYear(),d.getMonth(),d.getDate()+1).getTime();};
-export function activityStatistics(db: DatabaseSync, from:string, to:string, now:number) {
+// dayInfo: 그날이 일하는 날인가(근무 요일·공휴일·쉬는 날 — work-hours.ts). 통계 평균은 일하는 날 + 기록이 있는 날만 센다
+export type DayInfo = (date:string)=>{workday:boolean;offLabel?:string};
+export function activityStatistics(db: DatabaseSync, from:string, to:string, now:number, dayInfo?:DayInfo) {
   const first=startOf(from), end=nextDay(startOf(to));
   const rows=db.prepare('SELECT start,end,open FROM focus_spans WHERE start < ? AND (end > ? OR open=1)').all(end,first) as any[];
   const done=db.prepare("SELECT id,title,done_at FROM todos WHERE status='done' AND julianday(done_at)>=julianday(?) AND julianday(done_at)<julianday(?) ORDER BY done_at").all(new Date(first).toISOString(),new Date(Math.min(end,now+1)).toISOString()) as any[];
@@ -38,7 +40,7 @@ export function activityStatistics(db: DatabaseSync, from:string, to:string, now
     const completed=done.filter(t=>dateKey(Date.parse(t.done_at))===date).map(t=>({id:t.id,title:t.title,doneAt:t.done_at}));
     const completedIds=new Set(completed.map(t=>t.id));
     const doing=[...new Map(work.filter(w=>w.started<Math.min(z,now+1)&&(w.ended??now+1)>a&&!completedIds.has(w.id)).map(w=>[w.id,{id:w.id,title:w.title}])).values()];
-    days.push({date,amSeconds:Math.floor(am/1000),pmSeconds:Math.floor(pm/1000),completed,doing});
+    days.push({date,amSeconds:Math.floor(am/1000),pmSeconds:Math.floor(pm/1000),completed,doing,...(dayInfo?dayInfo(date):{})});
   }
   const meta=db.prepare("SELECT value FROM statistics_meta WHERE key='doing_history_since'").get() as any;
   return {days,doingHistorySince:meta?.value??null};
