@@ -200,7 +200,7 @@ test("연결 상태 줄·패널 카드: 실제 동기화 결과를 따른다(「
   assert.match(row("calendar").detail ?? "", /^가져오지 못했어요/);
   st = { phase: "ok", mode: "api", at: NOW.toISOString(), lastOkAt: NOW.toISOString(), meetings: 3 };
   assert.match(row("connector:calendar").detail ?? "", /일정 3개 가져옴/);
-  assert.equal(row("calendar").detail, "마지막 성공 방금 · 오늘·내일 일정 3개");
+  assert.equal(row("calendar").detail, "마지막 성공 방금, 오늘과 내일 일정 3개");
   // 패널 연결 카드(GET /dashboard connectors)
   const list = [{ cap: "calendar", mode: "api", ready: true }, { cap: "slack", mode: "off", ready: false }];
   assert.deepEqual(withCalendarSync(list, { phase: "failed", at: "t", reason: "이유" })[0], { cap: "calendar", mode: "api", ready: true, sync: { phase: "failed", at: "t", reason: "이유" } });

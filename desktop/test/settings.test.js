@@ -55,7 +55,7 @@ test('표시: 점 색·지연·몇 분 전·꼬리 글', () => {
   assert.equal(agoText('2026-10-13T02:57:00Z', now), '3분 전');
   assert.equal(agoText('2026-10-13T00:00:00Z', now), '3시간 전');
   assert.equal(agoText('bad', now), '');
-  assert.equal(metaText({ latencyMs: 120, checkedAt: '2026-10-13T02:57:00Z' }, now), '120ms · 3분 전 확인');
+  assert.equal(metaText({ latencyMs: 120, checkedAt: '2026-10-13T02:57:00Z' }, now), '120ms, 3분 전 확인');
   assert.equal(okCheckId('claude'), true);
   assert.equal(okCheckId('rm -rf'), false);
 });

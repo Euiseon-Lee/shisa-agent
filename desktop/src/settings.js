@@ -491,9 +491,9 @@ export function toggleExclude(exclude, source, included) {
   return [...set];
 }
 
-// 줄에 붙일 꼬리 글: "응답 120ms · 3분 전 확인"
+// 줄에 붙일 꼬리 글: "응답 120ms, 3분 전 확인"
 export function metaText(row, now = new Date()) {
-  return [latencyText(row?.latencyMs), row?.checkedAt ? t('settings.checked_at', { ago: agoText(row.checkedAt, now) }) : ''].filter(Boolean).join(' · ');
+  return [latencyText(row?.latencyMs), row?.checkedAt ? t('settings.checked_at', { ago: agoText(row.checkedAt, now) }) : ''].filter(Boolean).join(', ');
 }
 
 // 설정 창 「이 앱」 칸(앱이 state.json 에 두는 값): { openAtLogin?, updateCheck?, panelOverlay?, clickSwap?, appIcon? } 모두 boolean — 그 밖의 키·모양이면 null

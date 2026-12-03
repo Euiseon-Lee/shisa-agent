@@ -416,7 +416,7 @@ test("local think: 스토어의 모든 미완료 할 일을 말하고 할 일을
 test("local ask: 브리핑·채팅 스키마가 아니면 SDK 없이 거절한다", async () => {
   await assert.rejects(() => ask(cfgOf("local"), "설명", { type: "object", required: ["description"] }, undefined, { deps: { env: {} } }), (err: unknown) => {
     assert.ok(err instanceof Error);
-    assert.equal(err.message, "로컬 뇌는 브리핑·채팅만 답해요.");
+    assert.equal(err.message, "로컬 뇌는 브리핑과 채팅만 답해요.");
     return true;
   });
 });

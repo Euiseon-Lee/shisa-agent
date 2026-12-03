@@ -162,7 +162,7 @@ test("계정 빼기·바꾸기 반영: 빠진 계정의 가져온 메일은 지�
 
 // ── 연결 상태 줄 · 패널 카드 ─────────────────────────────
 
-test("연결 상태 줄: 「메일 2개 계정 · 최근 메일 N통」 · 일부 실패면 주황 + 「주소: 이유」 · 다 실패면 빨강", async () => {
+test("연결 상태 줄: 「메일 2개 계정, 최근 메일 N통」 · 일부 실패면 주황 + 「주소: 이유」 · 다 실패면 빨강", async () => {
   const file = { brain: { provider: "gemini", geminiApiKey: "AIza" + "x".repeat(30) }, connectors: { mail: { mode: "imap", accounts: [{ preset: "gmail", user: "me@gmail.com", password: "aaaabbbbccccdddd" }, { preset: "naver", user: "me@naver.com", password: "Naver-Secret-9" }] } } };
   const cfg = loadConfig({}, file as any);
   const store = tmpStore();
@@ -170,7 +170,7 @@ test("연결 상태 줄: 「메일 2개 계정 · 최근 메일 N통」 · 일�
   await sync.sync();
   const row = new Connections(cfg, { hasServer: () => false, env: {}, now: () => NOW, mail: () => sync.state() }).rows().find((r) => r.id === "connector:mail")!;
   assert.equal(row.state, "warn");
-  assert.equal(row.detail, "메일 2개 계정 · 최근 메일 2통 (5분 전, 읽기만)");
+  assert.equal(row.detail, "메일 2개 계정, 최근 메일 2통 (5분 전, 읽기만)");
   assert.equal(row.error, "me@naver.com: 메일 주소나 비밀번호가 맞지 않아요. 더 연결하기에서 다시 연결해 주세요(그때까지 자동으로 다시 로그인하지 않아요).");
   const allBad = new MailSync(tmpStore(), cfg.connectors.mail, { fetch: async () => ({ ok: false, code: "auth", reason: "틀려요." }), now: () => NOW });
   await allBad.sync();

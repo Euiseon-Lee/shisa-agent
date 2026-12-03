@@ -123,7 +123,7 @@ test("AI 제공자 오류 글(키 없음·키 틀림·크레딧·시간 초과·
   noKo([cliSync.HEADER_TEXT], "cli-sync header");
   setLanguage("ko");
   assert.equal(providers.STOPPED_MSG, "멈췄어요");
-  assert.equal(featureBrain.NEEDS_CODER, "이 기능은 Claude Code·Codex 가 있어야 돌아요");
+  assert.equal(featureBrain.NEEDS_CODER, "이 기능은 Claude Code나 Codex가 있어야 돌아요");
 });
 
 test("캘린더 실패 이유·캘린더별 줄·주소 넣기 오류: ja 면 한글 없음", async () => {
