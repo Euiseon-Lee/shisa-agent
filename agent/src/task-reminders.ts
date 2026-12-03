@@ -8,7 +8,12 @@ import {language} from './lang.ts';
 import {randomUUID} from 'node:crypto';
 
 export type TaskReminderKind='start'|'end'|'midday';
-type ReminderConfig={todayReminder?:TodayReminder;workStart?:string;workEnd?:string;workDays?:number[]};
+type ReminderConfig={todayReminder?:TodayReminder;workStart?:string;workEnd?:string;workDays?:number[];offDays?:unknown};
+// 할 일 알림의 기준일: 기간 업무는 시작 전이면 시작일, 이미 시작했으면 종료일(마감) — 시작한 뒤에 건 알림이 영영 안 울리던 것
+export function reminderBase(t:Pick<Todo,'schedule'|'scheduledDate'>,day:string):string|undefined {
+ if(t.schedule?.mode==='range') return day<=t.schedule.start?t.schedule.start:t.schedule.end;
+ return t.scheduledDate;
+}
 export type TaskNotice={id:string;text:string;detail:string;kind:'todo';ttlMs:number;open:{section:'todos';id?:string}};
 
 // Claims live in the same database as occurrences. Restarting or reconnecting the
@@ -73,8 +78,8 @@ export class TaskReminders {
   }
   for(const t of tasks) {
    if(!t.reminder)continue;
-   const base=t.schedule?.mode==='range'?t.schedule.start:t.scheduledDate!;
-   if(addScheduleDays(base,-t.reminder.daysBefore)!==day)continue;
+   const base=reminderBase(t,day);
+   if(!base || addScheduleDays(base,-t.reminder.daysBefore)!==day)continue;
    const at=minutesOf(t.reminder.time);
    if(minute<at || minute-at>=5)continue;
    if(!this.claim(`item:${t.id}:${base}:${t.reminder.daysBefore}:${t.reminder.time}`,day))continue;

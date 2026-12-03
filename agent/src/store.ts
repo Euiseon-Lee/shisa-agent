@@ -484,9 +484,13 @@ export class Store {
     });
   }
 
+  // 반복 종료: 할 일 id 또는 반복 id(series:…). 휴지통·「관련없음」 항목 id 로 와도 반복은 멈춘다(recurringTodos 가 그런 id 를 줄 수 있다)
   stopRepeating(id: string) {
-    const t=this.getTodo(id);
-    if(t?.seriesId) this.db.prepare('UPDATE todo_series SET active = 0 WHERE id = ?').run(t.seriesId);
+    const seriesId = id.startsWith('series:') ? id : (this.db.prepare('SELECT series_id FROM todos WHERE id = ?').get(id) as any)?.series_id;
+    if(seriesId) this.seriesStop(seriesId);
+  }
+  private seriesStop(seriesId: string) {
+    this.db.prepare('UPDATE todo_series SET active = 0 WHERE id = ?').run(seriesId);
   }
 
   // 설명·원본 캐시(사용자 편집 아님 — user_edited 안 건드림)
@@ -573,15 +577,18 @@ export class Store {
       if(!current) return undefined;
       this.db.exec('SAVEPOINT change_schedule');
       try {
+        // 바꾼 반복은 오늘부터 — 지난 항목에서 바꿔도 지난 날짜 항목을 지우거나 「미완료」로 다시 만들지 않는다
+        const today = kstDay(now());
+        const from = current.scheduledDate && current.scheduledDate > today ? current.scheduledDate : today;
         if(current.seriesId) {
-          this.stopRepeating(id);
+          this.seriesStop(current.seriesId);
           // Only untouched future instances are replaced; completed/past work remains history.
-          this.db.prepare("DELETE FROM todos WHERE series_id = ? AND id <> ? AND scheduled_date >= ? AND status = 'open' AND coalesce(doing,0) = 0 AND user_edited = '[]'").run(current.seriesId,id,current.scheduledDate || kstDay(now()));
+          this.db.prepare("DELETE FROM todos WHERE series_id = ? AND id <> ? AND scheduled_date >= ? AND status = 'open' AND coalesce(doing,0) = 0 AND user_edited = '[]'").run(current.seriesId,id,from);
         }
         if(schedule?.mode==='repeat') {
           const {schedule: old, seriesId, ...template}=current;
           const skipDates=current.seriesId ? (this.db.prepare('SELECT scheduled_date FROM todos WHERE series_id = ? AND id <> ?').all(current.seriesId,id) as any[]).map(r=>r.scheduled_date) : [];
-          const created=this.addRepeatingTodo({...template,schedule},'user',current.seriesId?current.scheduledDate:undefined,skipDates);
+          const created=this.addRepeatingTodo({...template,schedule},'user',current.seriesId?from:undefined,skipDates);
           this.db.prepare('DELETE FROM todos WHERE id = ?').run(created.id);
           this.db.prepare('UPDATE todos SET schedule = ?, series_id = ?, scheduled_date = ? WHERE id = ?').run(JSON.stringify(schedule),created.seriesId!,created.scheduledDate!,id);
         } else this.db.prepare('UPDATE todos SET schedule = ?, series_id = NULL, scheduled_date = ?, date_manual = 1 WHERE id = ?').run(schedule?JSON.stringify(schedule):null,schedule?.start ?? patch.scheduledDate ?? null,id);
@@ -590,7 +597,11 @@ export class Store {
       const {schedule: ignored, scheduledDate: date, ...rest}=patch;
       return Object.keys(rest).length ? this.editTodo(id,rest) : this.getTodo(id);
     }
-    if(patch.stopRepeat) this.stopRepeating(id);
+    if(patch.stopRepeat) {
+      this.stopRepeating(id);
+      // 휴지통·「관련없음」 항목에서 멈춰도 성공으로(그 행을 그대로 돌려준다)
+      if (Object.keys(patch).length === 1) { const row = this.db.prepare('SELECT * FROM todos WHERE id = ?').get(id); return row ? todoRow(row) : undefined; }
+    }
     if (patch.irrelevant !== undefined) return this.setIrrelevant(id, patch.irrelevant);
     const cur = this.getTodo(id);
     if (!cur) return undefined;

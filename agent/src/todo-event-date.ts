@@ -13,7 +13,11 @@ export function invitationDates(t: { title: string; description?: string; note?:
   if (!validDay(anchor)) return {};
   const dateOf = (m: RegExpExecArray, base: string) => {
     let year = Number(m[1] || base.slice(0,4));
-    if (!m[1] && Number(base.slice(5,7)) === 12 && Number(m[2]) === 1) year++;
+    // 연도가 없으면 만든 날 이후의 가장 가까운 날로: 만든 날보다 60일 넘게 앞이면 내년(11월에 만든 「1/5 행사」 → 내년 1월)
+    if (!m[1]) {
+      const md = `${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
+      if (Date.parse(`${year}-${md}T00:00:00Z`) < Date.parse(`${base}T00:00:00Z`) - 60 * 864e5) year++;
+    }
     const day = `${year}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
     return validDay(day) ? day : undefined;
   };

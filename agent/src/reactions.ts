@@ -13,13 +13,15 @@ import { prioLabel } from "./local-mode.ts";
 import { phrase, phraseVoice, customPhrase } from "./phrases.ts";
 import { mergeDetail, mergeQuestion, type MergeInfo } from "./merge-request.ts";
 import { t } from "./i18n.ts";
-import { validDay, addScheduleDays } from './todo-schedule.ts';
+import { validDay, addScheduleDays, scheduledViewDate } from './todo-schedule.ts';
 
+// 기간 업무는 오늘로 맞춘 날짜(목록·알림과 같은 todo-schedule.ts 규칙 하나)
+const viewDate=(t:TodoLike,today:string)=>scheduledViewDate(t.schedule as Parameters<typeof scheduledViewDate>[0],t.scheduledDate,today);
 // Character task alerts cover overdue work through this week's Sunday.
 export function notificationTodos<T extends TodoLike>(items:T[], now=new Date()):T[] {
   const today=kstDate(now), weekday=new Date(today+'T12:00:00Z').getUTCDay();
   const end=addScheduleDays(today,(7-weekday)%7);
-  const date=(t:T)=>t.schedule?.mode==='range' ? today<t.schedule.start?t.schedule.start:today>t.schedule.end?t.schedule.end:today : t.scheduledDate;
+  const date=(t:T)=>viewDate(t,today);
   return items.filter(t=>(t.status??'open')==='open' && validDay(date(t)) && date(t)! <= end)
     .sort((a,b)=>date(a)!.localeCompare(date(b)!));
 }
@@ -98,7 +100,7 @@ function todoDateLabel(todo: TodoLike): string {
 export type TodoDateTone = 'red' | 'purple' | 'blue' | 'yellow' | 'orange';
 function todoDateTone(item: TodoLike, now=new Date()): TodoDateTone | undefined {
   const today=kstDate(now);
-  const date=item.schedule?.mode==='range' ? today<item.schedule.start?item.schedule.start:today>item.schedule.end?item.schedule.end:today : item.scheduledDate;
+  const date=viewDate(item,today);
   if(!validDay(date))return undefined;
   if(date<today)return 'red';
   if(date===today)return 'purple';
