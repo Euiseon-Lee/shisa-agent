@@ -131,6 +131,13 @@ details summary { cursor: pointer; color: var(--muted); font-size: 12px; margin:
 .off-add { flex-wrap: wrap; }
 .off-add input[type="date"] { flex: 1 1 140px; min-width: 140px; }
 .off-add #off-label { flex: 1 1 160px; min-width: 120px; }
+/* 쉬는 날 목록: 날짜(이름) · 일수 · 빼기 한 줄. 좁은 창에서도 이 배치 그대로(아래 560px 규칙보다 우선) */
+.gl-row.off-row { grid-template-columns: minmax(0, 1fr) auto auto; margin-top: 6px; }
+.gl-row.off-row .gl-del { grid-column: auto; justify-self: end; }
+.off-count { font-size: 12px; white-space: nowrap; }
+.off-summary { margin: 8px 2px 2px; font-size: 12px; }
+.off-past { margin-top: 8px; }
+.off-past > summary { margin: 4px 2px; }
 
 /* 문구 */
 .card code { font: 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--code); padding: 0 4px; border-radius: 4px; }

@@ -23,7 +23,7 @@ export type WorkHours = {
   leaveAlert: boolean;
   offDays: string[]; // 쉬는 날 "YYYY-MM-DD"(작은 것부터)
 };
-export const OFF_DAYS_MAX = 400;
+export const OFF_DAYS_MAX = 5000; // 연차 1년 15일이면 300년치 — 사실상 지우지 않는다(지우면 그해 통계 평균이 바뀐다)
 export const OFF_LABEL_MAX = 30;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const realDay = (s: string) => { const [y, m, d] = s.split("-").map(Number); const t = new Date(y, m - 1, d); return t.getFullYear() === y && t.getMonth() === m - 1 && t.getDate() === d; };

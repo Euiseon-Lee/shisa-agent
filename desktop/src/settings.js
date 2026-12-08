@@ -4,7 +4,7 @@ import { validSidebarPatch } from './sidebar.js';
 
 import { okCharacterId, MEDIA_SLOTS } from './character.js';
 import { isLang } from './lang.js';
-import { t, weekdays } from './i18n.js';
+import { t, weekdays, language } from './i18n.js';
 
 export const CHECK_IDS = ['net', 'claude', 'services', 'gh', 'local'];
 export const okCheckId = (id) => typeof id === 'string' && CHECK_IDS.includes(id);
@@ -174,7 +174,7 @@ export function workDaysNext(list, day, on) {
 }
 // ---- 쉬는 날(GET /settings offDays — 데몬 agent/src/work-hours.ts cleanOffDays 와 같은 규칙) ----
 // 연차나 임시공휴일처럼 쉬는 날. 그날은 인사, 할 일 알림, 정기 브리핑을 쉬고 통계 평균에서 빠진다
-export const OFF_DAYS_MAX = 400;
+export const OFF_DAYS_MAX = 5000; // 연차 1년 15일이면 300년치 — 사실상 지우지 않는다(지우면 그해 통계 평균이 바뀐다)
 export const OFF_LABEL_MAX = 30;
 export const OFF_RANGE_MAX = 31; // 한 번에 넣는 기간(휴가) 최대 일수
 const realDay = (s) => {
@@ -195,20 +195,89 @@ export function cleanOffDays(v) {
   return [...by.values()].sort((a, b) => a.date.localeCompare(b.date)).slice(-OFF_DAYS_MAX);
 }
 const nextDay = (s) => { const [y, m, d] = s.split('-').map(Number); const x = new Date(y, m - 1, d + 1); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
-// 쉬는 날 더하기: from(~to) 날짜들을 이름표와 함께 → { offDays } | { error }. 이미 있는 날은 이름표만 바꾼다
+// 쉬는 날 더하기: from(~to) 날짜들을 이름표와 함께 → { offDays, added, renamed } | { error }
+//  - 새 날은 더한다(added)
+//  - 이미 있는 날: 이름을 비우고 넣으면 원래 이름 그대로, 다른 이름이면 그 이름으로 바꾼다(renamed), 같은 이름이면 그대로
+//  - 더하거나 바뀐 날이 하나도 없으면 저장하지 않게 오류(「이미 설정한 날이에요.」)
 export function offDaysAdd(list, from, to, label = '') {
   if (!realDay(from) || (to && !realDay(to))) return { error: t('settings.off_bad_date') };
   const end = to || from;
   if (end < from) return { error: t('settings.off_bad_range') };
-  const add = [];
+  const name = typeof label === 'string' ? label.trim().slice(0, OFF_LABEL_MAX) : '';
+  const cur = new Map((cleanOffDays(list) ?? []).map((o) => [o.date, o]));
+  let added = 0, renamed = 0, span = 0;
   for (let d = from; d <= end; d = nextDay(d)) {
-    add.push({ date: d, label });
-    if (add.length > OFF_RANGE_MAX) return { error: t('settings.off_too_long', { n: OFF_RANGE_MAX }) };
+    if (++span > OFF_RANGE_MAX) return { error: t('settings.off_too_long', { n: OFF_RANGE_MAX }) };
+    const was = cur.get(d);
+    if (!was) { cur.set(d, name ? { date: d, label: name } : { date: d }); added++; continue; }
+    if (!name || (was.label ?? '') === name) continue; // 이름을 비웠거나 같은 이름이면 그대로
+    cur.set(d, { date: d, label: name });
+    renamed++;
   }
-  return { offDays: cleanOffDays([...(cleanOffDays(list) ?? []), ...add]) };
+  if (!added && !renamed) return { error: t('settings.off_exists'), exists: true };
+  return { offDays: cleanOffDays([...cur.values()]), added, renamed };
+}
+// 「연차로」·「출장으로」: 받침(ㄹ 빼고)이 있으면 「으로」, 한글이 아니면 「(으)로」
+export function josaRo(word) {
+  const c = String(word ?? '').trim().slice(-1).charCodeAt(0);
+  if (!(c >= 0xac00 && c <= 0xd7a3)) return '(으)로';
+  const jong = (c - 0xac00) % 28;
+  return jong === 0 || jong === 8 ? '로' : '으로';
+}
+// 더한 뒤 안내: 새로 더한 날만 · 이름만 바꾼 날만 · 둘 다
+export function offAddedText(r, label) {
+  const name = String(label ?? '').trim();
+  if (!r.renamed) return t('settings.off_added');
+  // ro: 한국어 조사(로·으로). 일본어 글에도 같은 자리표시가 있지만 비워 둔다(번역표는 언어마다 자리표시가 같아야 한다)
+  const renamed = t('settings.off_renamed', { n: r.renamed, label: name, ro: language() === 'ko' ? josaRo(name) : '' });
+  return r.added ? `${t('settings.off_added')} ${renamed}` : renamed;
 }
 export function offDaysRemove(list, date) {
   return (cleanOffDays(list) ?? []).filter((o) => o.date !== date);
+}
+// 묶음째 빼기(이어진 날 한 줄의 「빼기」)
+export function offDaysRemoveMany(list, dates) {
+  const drop = new Set(dates);
+  return (cleanOffDays(list) ?? []).filter((o) => !drop.has(o.date));
+}
+
+// ---- 쉬는 날 목록 보기: 이어진 날은 한 줄로, 올해 요약, 지난 날은 연도별로 ----
+const weekdayOf = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).getDay(); };
+// 근무 요일에 걸린 날 수(주말을 끼워 기간으로 넣어도 연차 일수만 센다). 근무 요일이 하나도 없으면 날짜 수 그대로
+export function offWorkDayCount(dates, workDays = [1, 2, 3, 4, 5]) {
+  const n = dates.filter((d) => workDays.includes(weekdayOf(d))).length;
+  return n || dates.length;
+}
+// 날짜순 목록 → 이어진 날(하루 차이 · 같은 이름표)끼리 묶음 [{ from, to, label, dates }]
+export function offDayGroups(list) {
+  const out = [];
+  for (const o of cleanOffDays(list) ?? []) {
+    const last = out.at(-1);
+    if (last && nextDay(last.to) === o.date && (last.label ?? '') === (o.label ?? '')) { last.to = o.date; last.dates.push(o.date); }
+    else out.push({ from: o.date, to: o.date, label: o.label ?? '', dates: [o.date] });
+  }
+  return out;
+}
+// 화면 구성: 올해 요약 + 앞으로(오늘 포함) 묶음 + 올해 지난 묶음 + 그 전 해들(최근 해부터)
+//   year: { y, total, past, left } · upcoming/pastThisYear: 묶음[] · olderYears: [{ y, days, groups }]
+export function offDaysView(list, today, workDays = [1, 2, 3, 4, 5]) {
+  const y = today.slice(0, 4);
+  const groups = offDayGroups(list);
+  // 해를 넘기는 묶음은 해마다 나눠 센다(요약·연도 묶음이 그해 일수만 보이게)
+  const inYear = (g, yy) => g.dates.filter((d) => d.startsWith(yy));
+  const days = (ds) => (ds.length ? offWorkDayCount(ds, workDays) : 0);
+  const thisYear = groups.flatMap((g) => inYear(g, y));
+  const year = { y: Number(y), total: days(thisYear), past: days(thisYear.filter((d) => d < today)), left: days(thisYear.filter((d) => d >= today)) };
+  const upcoming = groups.filter((g) => g.to >= today);
+  const pastThisYear = groups.filter((g) => g.to < today && g.to.startsWith(y)).reverse();
+  const older = new Map();
+  for (const g of groups.filter((g) => g.to < today && g.to.slice(0, 4) < y).reverse()) {
+    const k = g.to.slice(0, 4);
+    if (!older.has(k)) older.set(k, []);
+    older.get(k).push(g);
+  }
+  const olderYears = [...older].map(([k, gs]) => ({ y: Number(k), days: days(gs.flatMap((g) => inYear(g, k))), groups: gs }));
+  return { year, upcoming, pastThisYear, olderYears };
 }
 
 // 시각 하나 바꾸기 → { patch } | { error }. 출근은 퇴근보다 앞

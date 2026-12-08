@@ -11,7 +11,7 @@ import {
   repoSlugFrom, autoMergeNext, needsSetupHint, localReadView,
   REMINDER_DEFAULT, REMINDER_HOURS, cleanReminder, parseTimes, reminderSummary,
   ALERT_DEFAULT, cleanCalendarAlert, alertMinutesNext, parseAlertMinutes, alertChoices, alertTimeLabel,
-  workHoursView, workDaysNext, workTimeNext, WORK_DAY_ORDER, DAY_LABEL, cleanOffDays, offDaysAdd, offDaysRemove,
+  workHoursView, workDaysNext, workTimeNext, WORK_DAY_ORDER, DAY_LABEL, cleanOffDays, offDaysAdd, offAddedText, offDaysRemoveMany, offDaysView, offWorkDayCount,
   weatherView, weatherTimesNext, weatherSummary,
 } from '../src/settings.js';
 import { createPlaceSearch } from '../src/weather-search.js';
@@ -1035,46 +1035,69 @@ function renderWork() {
   }
   renderOffDays();
 }
-// 쉬는 날: 오늘부터 앞으로 것은 위에, 지난 것은 접어서(통계에서 빼려고 지난 날도 넣을 수 있다)
+// 쉬는 날: 맨 위에 올해 요약, 앞으로(오늘 포함)는 펼쳐서, 올해 지난 날과 그 전 해들은 연도별로 접어서.
+// 이어진 날(같은 이름표)은 한 줄로 묶고 빼기도 묶음째. 통계에서 빼려고 지난 날도 넣을 수 있다
 const localYmd = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-function offRow(o) {
-  const row = el('div', 'gl-row am-row');
+const offOpen = new Set(); // 펼쳐 둔 접힌 묶음(다시 그려도 유지): 'past' · 연도
+const offDayText = (s, withYear = true) => `${withYear ? s : s.slice(5)} (${DAY_LABEL[new Date(...s.split('-').map((v, i) => Number(v) - (i === 1 ? 1 : 0))).getDay()]})`;
+function offRow(g, workDays) {
+  const row = el('div', 'gl-row off-row');
   const del = el('button', 'small ghost gl-del', t('settings.remove'));
   del.type = 'button';
   del.addEventListener('click', async () => {
     del.disabled = true;
-    if (await save({ offDays: offDaysRemove(settings.offDays, o.date) })) renderOffDays();
-    else del.disabled = false;
+    $('off-msg').textContent = '';
+    if (await save({ offDays: offDaysRemoveMany(settings.offDays, g.dates) })) renderOffDays();
+    else { del.disabled = false; $('off-err').textContent = t('settings.off_save_fail'); }
   });
-  const [y, m, d] = o.date.split('-').map(Number);
-  const wd = DAY_LABEL[new Date(y, m - 1, d).getDay()];
-  row.append(el('span', 'gl-text', `${o.date} (${wd})${o.label ? `  ${o.label}` : ''}`), del);
+  const when = g.from === g.to ? offDayText(g.from) : `${offDayText(g.from)} ~ ${offDayText(g.to, g.to.slice(0, 4) !== g.from.slice(0, 4))}`;
+  const text = el('span', 'gl-text', g.label ? `${when}  ${g.label}` : when);
+  const count = el('span', 'faint off-count', g.dates.length > 1 ? t('settings.off_days_n', { n: offWorkDayCount(g.dates, workDays) }) : '');
+  row.append(text, count, del);
   return row;
+}
+function offFold(key, title, groups, workDays) {
+  const det = el('details', 'off-past');
+  det.open = offOpen.has(key);
+  det.addEventListener('toggle', () => { if (det.open) offOpen.add(key); else offOpen.delete(key); });
+  det.append(el('summary', 'faint', title));
+  for (const g of groups) det.append(offRow(g, workDays));
+  return det;
 }
 function renderOffDays() {
   const box = $('off-list');
   if (!box || !settings) return;
   box.replaceChildren();
   const list = cleanOffDays(settings.offDays) ?? [];
-  const today = localYmd();
-  const ahead = list.filter((o) => o.date >= today), past = list.filter((o) => o.date < today).reverse();
-  if (!list.length) box.append(el('div', 'faint', t('settings.off_empty')));
-  for (const o of ahead) box.append(offRow(o));
-  if (past.length) {
-    const det = el('details', 'off-past');
-    det.append(el('summary', 'faint', t('settings.off_past', { n: past.length })));
-    for (const o of past) det.append(offRow(o));
-    box.append(det);
+  if (!list.length) { box.append(el('div', 'faint', t('settings.off_empty'))); return; }
+  const workDays = workHoursView(settings).workDays;
+  const v = offDaysView(list, localYmd(), workDays);
+  if (v.year.total) box.append(el('div', 'faint off-summary', t('settings.off_year_summary', { y: v.year.y, n: v.year.total, past: v.year.past, left: v.year.left })));
+  for (const g of v.upcoming) box.append(offRow(g, workDays));
+  if (v.pastThisYear.length) {
+    const n = offWorkDayCount(v.pastThisYear.flatMap((g) => g.dates.filter((d) => d.startsWith(String(v.year.y)))), workDays);
+    box.append(offFold('past', t('settings.off_past', { y: v.year.y, n }), v.pastThisYear, workDays));
   }
+  for (const yr of v.olderYears) box.append(offFold(String(yr.y), t('settings.off_year', { y: yr.y, n: yr.days }), yr.groups, workDays));
 }
+// 결과 안내는 입력 칸 바로 아래에(위쪽 알림은 스크롤에 가려 안 보일 수 있다). 오류는 빨간 줄, 결과는 보통 글씨
 async function addOffDays() {
   $('off-err').textContent = '';
-  const r = offDaysAdd(settings?.offDays, $('off-from').value, $('off-to').value, $('off-label').value);
+  $('off-msg').textContent = '';
+  const label = $('off-label').value;
+  const r = offDaysAdd(settings?.offDays, $('off-from').value, $('off-to').value, label);
+  if (r.exists) { $('off-msg').textContent = r.error; return; } // 이미 설정한 날(같은 이름) — 저장하지 않는다
   if (r.error) { $('off-err').textContent = r.error; return; }
   $('off-add').disabled = true;
   const ok = await save({ offDays: r.offDays });
   $('off-add').disabled = false;
-  if (ok) { $('off-from').value = ''; $('off-to').value = ''; $('off-label').value = ''; renderOffDays(); flash(t('settings.off_added')); }
+  if (ok) {
+    $('off-from').value = ''; $('off-to').value = ''; $('off-label').value = '';
+    renderOffDays();
+    const text = offAddedText(r, label);
+    $('off-msg').textContent = text;
+    flash(text);
+  } else $('off-err').textContent = t('settings.off_save_fail');
 }
 $('off-add').addEventListener('click', addOffDays);
 $('off-label').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addOffDays(); } });

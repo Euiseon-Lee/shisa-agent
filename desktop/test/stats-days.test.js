@@ -36,3 +36,56 @@ test('완료한 할 일만 있어도 기록으로 본다 · workday 가 없으�
   assert.equal(countedDay(day('2026-12-06', 0, { workday: false, completed: [{ id: 'a' }] }), '2026-12-06'), true);
   assert.equal(countedDay(day('2026-12-06'), '2026-12-06'), true);
 });
+
+// 0.5.5 회귀: 설정 창 메인 프로세스 필터(sanitizeSettingsPatch)가 쉬는 날(offDays)을 막아 저장이 아무 반응 없이 실패하던 것
+import { sanitizeSettingsPatch } from '../src/settings.js';
+test('설정 저장 필터: 쉬는 날(offDays)을 통과시키고 다듬는다', () => {
+  assert.deepEqual(sanitizeSettingsPatch({ offDays: [{ date: '2026-12-24', label: '연차' }, '2026-12-31'] }), { offDays: [{ date: '2026-12-24', label: '연차' }, { date: '2026-12-31' }] });
+  assert.deepEqual(sanitizeSettingsPatch({ offDays: [] }), { offDays: [] }, '모두 빼기');
+  assert.equal(sanitizeSettingsPatch({ offDays: '2026-12-24' }), null, '배열이 아니면 막는다');
+});
+
+// 쉬는 날 목록 보기: 이어진 날 묶기 · 근무 요일만 세기 · 올해 요약 · 지난 해 연도별
+import { offDayGroups, offDaysView, offWorkDayCount, offDaysRemoveMany } from '../src/settings.js';
+const offs = [
+  { date: '2025-08-04', label: '여름휴가' }, { date: '2025-08-05', label: '여름휴가' }, { date: '2025-08-06', label: '여름휴가' },
+  { date: '2026-03-02', label: '연차' },
+  { date: '2026-12-21', label: '연말' }, { date: '2026-12-22', label: '연말' }, // 월·화
+  { date: '2026-12-24', label: '연차' },
+  { date: '2026-12-26', label: '휴가' }, { date: '2026-12-27', label: '휴가' }, { date: '2026-12-28', label: '휴가' }, // 토·일·월
+];
+test('쉬는 날 묶기: 하루 차이이고 이름표가 같으면 한 묶음', () => {
+  const g = offDayGroups(offs);
+  assert.deepEqual(g.map((x) => [x.from, x.to, x.label, x.dates.length]), [
+    ['2025-08-04', '2025-08-06', '여름휴가', 3], ['2026-03-02', '2026-03-02', '연차', 1], ['2026-12-21', '2026-12-22', '연말', 2],
+    ['2026-12-24', '2026-12-24', '연차', 1], ['2026-12-26', '2026-12-28', '휴가', 3],
+  ]);
+  assert.equal(offWorkDayCount(['2026-12-26', '2026-12-27', '2026-12-28']), 1, '주말을 끼운 기간은 근무 요일만');
+  assert.deepEqual(offDaysRemoveMany(offs, ['2026-12-26', '2026-12-27', '2026-12-28']).map((o) => o.date).includes('2026-12-27'), false);
+});
+test('쉬는 날 화면: 올해 요약, 앞으로 묶음, 올해 지난 묶음, 그 전 해는 연도별', () => {
+  const v = offDaysView(offs, '2026-12-22');
+  assert.deepEqual(v.year, { y: 2026, total: 5, past: 2, left: 3 }); // 3/2, 12/21 지남 · 12/22, 12/24, 12/28 남음(주말 둘은 안 셈)
+  assert.deepEqual(v.upcoming.map((g) => g.from), ['2026-12-21', '2026-12-24', '2026-12-26'], '오늘이 걸친 묶음은 앞으로 쪽');
+  assert.deepEqual(v.pastThisYear.map((g) => g.from), ['2026-03-02']);
+  assert.deepEqual(v.olderYears.map((y) => [y.y, y.days, y.groups.length]), [[2025, 3, 1]]);
+});
+
+// 같은 날을 다시 설정할 때: 이름을 비우면 그대로, 다른 이름이면 바꾸고 알리고, 바뀌는 게 없으면 저장 안 함
+import { offDaysAdd, offAddedText, josaRo } from '../src/settings.js';
+test('쉬는 날 다시 설정: 덮어쓰기 규칙', () => {
+  const have = [{ date: '2026-12-24', label: '연차' }, { date: '2026-12-25' }];
+  const same = offDaysAdd(have, '2026-12-24', '', '연차');
+  assert.equal(same.exists, true, '같은 날 같은 이름 → 저장 안 함');
+  assert.equal(same.error, '이미 설정한 날이에요.');
+  const blank = offDaysAdd(have, '2026-12-24', '2026-12-26', '');
+  assert.deepEqual(blank.offDays, [{ date: '2026-12-24', label: '연차' }, { date: '2026-12-25' }, { date: '2026-12-26' }], '이름을 비우면 원래 이름 그대로, 새 날만 더한다');
+  assert.deepEqual([blank.added, blank.renamed], [1, 0]);
+  const rename = offDaysAdd(have, '2026-12-23', '2026-12-25', '휴가');
+  assert.deepEqual(rename.offDays.map((o) => o.label), ['휴가', '휴가', '휴가']);
+  assert.deepEqual([rename.added, rename.renamed], [1, 2]);
+  assert.equal(offAddedText(rename, '휴가'), '쉬는 날을 설정했어요. 이미 있던 2일은 이름을 「휴가」로 바꿨어요.');
+  assert.equal(offAddedText({ added: 0, renamed: 1 }, '출장'), '이미 있던 1일은 이름을 「출장」으로 바꿨어요.');
+  assert.equal(offAddedText({ added: 2, renamed: 0 }, ''), '쉬는 날을 설정했어요.');
+  assert.deepEqual([josaRo('연차'), josaRo('연말'), josaRo('출장'), josaRo('PTO')], ['로', '로', '으로', '(으)로']);
+});
