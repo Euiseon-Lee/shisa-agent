@@ -29,3 +29,10 @@ test('입력 없음: 기준 넘으면 마지막 입력 시각으로 거슬러 �
   assert.equal(idlePauseAt(null, 99999, NOW), null);
   assert.equal(idlePauseAt(run(), NaN, NOW), null);
 });
+
+test('입력 없이 잠금을 풀고 다시 시작해도(얼굴 인식 등) 바로 또 멈추지 않는다', () => {
+  // 점심 동안 40분 입력이 없었고, 10초 전 잠금 해제로 다시 시작 → 윈도우의 입력 없는 시간은 아직 40분
+  assert.equal(idlePauseAt(run(NOW - 10e3), 40 * 60, NOW), null);
+  // 다시 시작한 뒤에도 15분 동안 아무 입력이 없으면 그때는 멈춘다(다시 시작한 시각으로)
+  assert.equal(idlePauseAt(run(NOW - IDLE_PAUSE_SEC * 1000), 55 * 60, NOW), NOW - IDLE_PAUSE_SEC * 1000);
+});

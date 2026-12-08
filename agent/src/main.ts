@@ -117,13 +117,15 @@ const focus = new Focus(store, {
 });
 focus.onChange = (v) => bus.focusChanged(v);
 focus.onStop = (sec) => { if (sec > 0) bus.bubble({ id: "focus:done", text: focusDoneText(sec), kind: "done", ttlMs: 8000 }); };
-// 저절로 멈춤(자리 비움·잠금·너무 긴 구간) → 왜 멈췄는지 한 줄. 다시 시작은 사용자가
-focus.onAutoPause = (reason) => bus.bubble({ id: "focus:auto-pause", text: t(reason === "long" ? "say.focus_auto_pause_long" : reason === "idle" ? "say.focus_auto_pause_idle" : "say.focus_auto_pause_lock"), kind: "info" });
-// 돌아와서 저절로 다시 시작(멈춤 안내는 지운다) · 오래 비웠거나 근무 시간 밖이면 다시 시작하지 않았다고 한 번
+// 저절로 멈춤(자리 비움·잠금·너무 긴 구간) → 왜 멈췄는지 한 줄.
+// 잠금·자리 비움은 돌아오면 저절로 이어지니 잠깐 보이고 사라지는 안내(transient — 「확인」 대기 알림으로 쌓이지 않게).
+// 6시간 넘게 이어져 멈춘 것은 사용자가 다시 시작해야 하니 확인할 때까지 남긴다
+focus.onAutoPause = (reason) => bus.bubble({ id: "focus:auto-pause", text: t(reason === "long" ? "say.focus_auto_pause_long" : reason === "idle" ? "say.focus_auto_pause_idle" : "say.focus_auto_pause_lock"), kind: "info", ...(reason === "long" ? {} : { transient: true, ttlMs: 10e3 }) });
+// 돌아와서 저절로 다시 시작(멈춤 안내는 지운다, 잠깐만) · 날이 바뀌었거나 근무 시간 밖이라 다시 시작하지 않았으면 남긴다(직접 눌러야 하니)
 focus.onAutoResume = (r) => {
   bus.clear("focus:auto-pause");
   const away = focusDuration(Math.round(r.awayMs / 1000));
-  bus.bubble({ id: "focus:auto-resume", text: t(r.resumed ? "say.focus_auto_resume" : "say.focus_auto_resume_skip", { away }), kind: "info", ...(r.resumed ? { ttlMs: 8000 } : {}) });
+  bus.bubble({ id: "focus:auto-resume", text: t(r.resumed ? "say.focus_auto_resume" : "say.focus_auto_resume_skip", { away }), kind: "info", ...(r.resumed ? { transient: true, ttlMs: 8000 } : {}) });
 };
 focus.startTimer();
 setFocusPeek(() => focus.view()); // 채팅 프롬프트의 「집중하기」 줄

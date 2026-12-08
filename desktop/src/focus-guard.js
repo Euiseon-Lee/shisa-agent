@@ -1,7 +1,7 @@
 // 집중 자동 멈춤(순수 로직): 집중을 켜 둔 채 자리를 떠나면 그 시간이 계속 쌓이던 것을 막는다.
 // - 화면 잠금·절전: 그 순간 멈춘다. 자동 잠금(입력 없이 몇 분 뒤)이면 마지막 입력 시각으로 거슬러 멈춘다.
 // - 입력 없음: 키보드·마우스 입력이 IDLE_PAUSE_SEC 넘게 없으면 마지막 입력 시각으로 거슬러 멈춘다(자리 비운 시간은 기록에서 빠진다).
-// 멈추기만 한다. 다시 시작은 사용자가 말풍선의 「다시 시작」으로. 데몬이 구간 시작보다 이른 시각은 시작으로 맞춘다.
+// 돌아오면(잠금 해제·깨어남·앱 시작·입력) 데몬이 규칙에 맞을 때 이어서 시작한다(focus.ts resume auto). 데몬이 구간 시작보다 이른 시각은 시작으로 맞춘다.
 export const IDLE_PAUSE_SEC = 15 * 60;
 export const IDLE_POLL_MS = 60e3;
 
@@ -27,8 +27,12 @@ export function returnAt(focus, idleSec, now = Date.now()) {
   return lastInput(idleSec, now);
 }
 
-// 입력 없는 초(powerMonitor.getSystemIdleTime) → 멈출 시각(ms, 마지막 입력 시각), 아직이면 null
+// 입력 없는 초(powerMonitor.getSystemIdleTime) → 멈출 시각(ms), 아직이면 null.
+// 조용해진 때 = 마지막 입력과 지금 구간 시작(since) 중 늦은 쪽. 그때부터 limitSec 이 지나야 멈춘다.
+// (얼굴 인식처럼 키보드·마우스 없이 잠금을 풀면 윈도우의 「입력 없는 시간」이 그대로 남아 있어서,
+//  다시 시작하자마자 자리 비움으로 또 멈추고 길이 0 인 구간이 생기던 것)
 export function idlePauseAt(focus, idleSec, now = Date.now(), limitSec = IDLE_PAUSE_SEC) {
-  if (!running(focus) || !Number.isFinite(idleSec) || idleSec < limitSec) return null;
-  return Math.max(focus.active.since, lastInput(idleSec, now));
+  if (!running(focus) || !Number.isFinite(idleSec)) return null;
+  const quietSince = Math.max(focus.active.since, lastInput(idleSec, now));
+  return now - quietSince >= limitSec * 1000 ? quietSince : null;
 }
