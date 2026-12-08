@@ -72,9 +72,12 @@ async function save(patch) {
     return false;
   }
   settings = r.data.settings ?? settings;
+  saveSeq++;
   flash(r.data.note ? t('settings.saved_note', { note: r.data.note }) : t('settings.saved_now'));
   return true;
 }
+// 저장할 때마다 늘어난다 — 느린 load()(연결 상태 확인까지 기다린다)가 그사이 저장한 것보다 오래된 설정으로 덮지 않게
+let saveSeq = 0;
 
 // ---- 모델 ----
 // 지금 뇌(brain.provider)에 맞는 세부 모델 칸(데몬 settings.modelSlots). Claude 뇌는 Claude 모델 목록에서(models 로 저장),
@@ -1405,6 +1408,7 @@ async function checkAll() {
 }
 
 async function load() {
+  const seqAtStart = saveSeq;
   const [s, c, k, v] = await Promise.all([cy.getSettings().catch(() => null), cy.getConnections().catch(() => null), cy.getCaps?.().catch(() => null), cy.getSisa?.().catch(() => null)]);
   if (v && typeof v === 'object' && Array.isArray(v.connected)) sisaView = v;
   if (k && typeof k === 'object' && typeof k.claude === 'boolean') caps = { claude: k.claude, codex: k.codex === true };
@@ -1412,7 +1416,7 @@ async function load() {
   if (!s?.ok && !chars) { applyCharacters(staticCharacters(language())); setWho(settings?.character ?? whoId()); }
   if (!s?.ok || !c?.ok) banner(t('settings.banner_offline', { who: who() }));
   else banner(null);
-  if (s?.ok) { settings = s.data; brainLists = null; renderBrains(); renderModels(); renderSources(); renderLocal(); renderReminder(); renderCalAlert(); renderWork(); renderWeather(); renderAutoMerge(); renderPhrases(); renderCharacter(); renderLang(); loadCharacters(); }
+  if (s?.ok) { if (saveSeq === seqAtStart || !settings) settings = s.data; brainLists = null; renderBrains(); renderModels(); renderSources(); renderLocal(); renderReminder(); renderCalAlert(); renderWork(); renderWeather(); renderAutoMerge(); renderPhrases(); renderCharacter(); renderLang(); loadCharacters(); }
   if (c?.ok) {
     await loadCalendars();
     rows = Array.isArray(c.data?.rows) ? c.data.rows : [];
