@@ -1052,7 +1052,9 @@ function offRow(g, workDays) {
   });
   const when = g.from === g.to ? offDayText(g.from) : `${offDayText(g.from)} ~ ${offDayText(g.to, g.to.slice(0, 4) !== g.from.slice(0, 4))}`;
   const text = el('span', 'gl-text', g.label ? `${when}  ${g.label}` : when);
-  const count = el('span', 'faint off-count', g.dates.length > 1 ? t('settings.off_days_n', { n: offWorkDayCount(g.dates, workDays) }) : '');
+  // 여러 날 묶음만 쉬는 일수를 붙인다. 주말만 있는 묶음(0일)은 일수를 적지 않는다
+  const n = g.dates.length > 1 ? offWorkDayCount(g.dates, workDays) : 0;
+  const count = el('span', 'faint off-count', n ? t('settings.off_days_n', { n }) : '');
   row.append(text, count, del);
   return row;
 }

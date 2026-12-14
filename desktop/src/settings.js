@@ -243,10 +243,9 @@ export function offDaysRemoveMany(list, dates) {
 
 // ---- 쉬는 날 목록 보기: 이어진 날은 한 줄로, 올해 요약, 지난 날은 연도별로 ----
 const weekdayOf = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).getDay(); };
-// 근무 요일에 걸린 날 수(주말을 끼워 기간으로 넣어도 연차 일수만 센다). 근무 요일이 하나도 없으면 날짜 수 그대로
+// 근무 요일에 걸린 날만 센다. 주말만 있는 구간과 근무 요일이 없는 설정은 0일이다.
 export function offWorkDayCount(dates, workDays = [1, 2, 3, 4, 5]) {
-  const n = dates.filter((d) => workDays.includes(weekdayOf(d))).length;
-  return n || dates.length;
+  return dates.filter((d) => workDays.includes(weekdayOf(d))).length;
 }
 // 날짜순 목록 → 이어진 날(하루 차이 · 같은 이름표)끼리 묶음 [{ from, to, label, dates }]
 export function offDayGroups(list) {
@@ -262,7 +261,14 @@ export function offDayGroups(list) {
 //   year: { y, total, past, left } · upcoming/pastThisYear: 묶음[] · olderYears: [{ y, days, groups }]
 export function offDaysView(list, today, workDays = [1, 2, 3, 4, 5]) {
   const y = today.slice(0, 4);
-  const groups = offDayGroups(list);
+  // 연도 경계에서 나눠야 이전 연도도 독립적으로 표시하고 삭제할 수 있다.
+  const byYear = new Map();
+  for (const o of cleanOffDays(list) ?? []) {
+    const key = o.date.slice(0, 4);
+    if (!byYear.has(key)) byYear.set(key, []);
+    byYear.get(key).push(o);
+  }
+  const groups = [...byYear.values()].flatMap(offDayGroups);
   // 해를 넘기는 묶음은 해마다 나눠 센다(요약·연도 묶음이 그해 일수만 보이게)
   const inYear = (g, yy) => g.dates.filter((d) => d.startsWith(yy));
   const days = (ds) => (ds.length ? offWorkDayCount(ds, workDays) : 0);

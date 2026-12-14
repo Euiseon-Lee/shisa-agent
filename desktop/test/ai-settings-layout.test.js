@@ -14,3 +14,13 @@ test('AI settings render task-specific model selectors and keep save handlers',a
  assert.ok(page.$('.model-info .desc').textContent);
  assert.equal(page.errors.length,0);
 });
+test('off days: a weekend-only group shows no day count, a weekday group shows its count',async()=>{
+ const data={brain:{provider:'claude'},briefing:{sources:[],exclude:[]},offDays:[
+  {date:'2028-01-01',label:'여행'},{date:'2028-01-02',label:'여행'}, // 토, 일
+  {date:'2028-01-03',label:'휴가'},{date:'2028-01-04',label:'휴가'}]}; // 월, 화
+ const cy=fakeCy({getLang:'ko',getSettings:{ok:true,data},caps:{claude:true},setSettings:{ok:true,data}});
+ const page=await loadPage('settings',{cy});await page.settle();
+ const counts=[...page.$('#off-list').querySelectorAll('.off-count')].map(e=>e.textContent);
+ assert.deepEqual(counts,['','2일']);
+ assert.equal(page.errors.length,0);
+});

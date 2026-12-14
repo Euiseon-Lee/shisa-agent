@@ -54,6 +54,24 @@ const offs = [
   { date: '2026-12-24', label: '연차' },
   { date: '2026-12-26', label: '휴가' }, { date: '2026-12-27', label: '휴가' }, { date: '2026-12-28', label: '휴가' }, // 토·일·월
 ];
+test('쉬는 날 요약: 주말만 있는 구간도 합계가 일치하고 근무 요일이 없으면 0일', () => {
+  const dates = ['2026-12-26', '2026-12-27', '2026-12-28'];
+  assert.equal(offWorkDayCount(dates.slice(0, 2)), 0);
+  assert.equal(offWorkDayCount(dates, []), 0);
+  assert.deepEqual(offDaysView(dates, '2026-12-28').year, { y: 2026, total: 1, past: 0, left: 1 });
+  assert.deepEqual(offDaysView(dates, '2026-12-27', [0, 6]).year, { y: 2026, total: 2, past: 1, left: 1 });
+});
+test('쉬는 날 요약: 연도를 넘는 휴가는 연도별로 나누고 삭제도 해당 연도만', () => {
+  const list = [{date:'2025-12-31',label:'휴가'}, {date:'2026-01-01',label:'휴가'}];
+  const v = offDaysView(list, '2027-01-04');
+  assert.deepEqual(v.olderYears.map(yr => [yr.y, yr.days, yr.groups[0].dates]), [
+    [2026, 1, ['2026-01-01']], [2025, 1, ['2025-12-31']],
+  ]);
+  assert.deepEqual(offDaysRemoveMany(list, v.olderYears[0].groups[0].dates), [list[0]]);
+  const during = offDaysView(list, '2026-01-01');
+  assert.deepEqual(during.upcoming[0].dates, ['2026-01-01']);
+  assert.equal(during.olderYears[0].y, 2025);
+});
 test('쉬는 날 묶기: 하루 차이이고 이름표가 같으면 한 묶음', () => {
   const g = offDayGroups(offs);
   assert.deepEqual(g.map((x) => [x.from, x.to, x.label, x.dates.length]), [
