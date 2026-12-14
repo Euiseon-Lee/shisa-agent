@@ -1,7 +1,7 @@
 import { installActivityTracking } from './activity-statistics.ts';
 import { invitationDates, type EventDates } from './todo-event-date.ts';
 import { parseTodoReminder, type TodoReminder } from './todo-reminder.ts';
-import { parseSchedule, addScheduleDays, scheduledViewDate, type TodoSchedule } from "./todo-schedule.ts";
+import { parseSchedule, addScheduleDays, scheduleMatchesDay, scheduledViewDate, type TodoSchedule } from "./todo-schedule.ts";
 // 로컬 지식그래프 + 작업 상태. node:sqlite 하나에 다 담는다(~/.cy-agent/cy.db).
 import { localDate } from "./calendar.ts";
 import { chmodSync } from "node:fs";
@@ -433,30 +433,32 @@ export class Store {
     const id = 'series:' + randomUUID();
     const { schedule: ignored, ...fields } = t;
     const template = {...fields,skipDates};
-    // Find the first selected weekday, without expanding an unbounded series.
+    // Find the first occurrence, without expanding an unbounded series.
     let first = from && from > schedule.start ? from : schedule.start;
-    while (first <= schedule.end && (skipDates.includes(first) || !schedule.days!.includes(new Date(first+'T12:00:00Z').getUTCDay()))) first = addScheduleDays(first,1);
-    if(first > schedule.end) throw Error('기간 안에 선택한 요일이 없습니다.');
+    while (first <= schedule.end && (skipDates.includes(first) || !scheduleMatchesDay(schedule,first))) first = addScheduleDays(first,1);
+    if(first > schedule.end) throw Error('기간 안에 반복할 날짜가 없습니다.');
     this.db.prepare('INSERT INTO todo_series(id,template,schedule,cursor) VALUES (?,?,?,?)').run(id, JSON.stringify(template), JSON.stringify(schedule), first);
-    this.materializeRepeats();
+    const today = kstDay(now());
+    this.materializeRepeats(first > today ? first : today, id);
     const row = this.db.prepare('SELECT * FROM todos WHERE series_id = ? ORDER BY scheduled_date LIMIT 1').get(id);
     return todoRow(row);
   }
 
   // Durable cursor prevents recreation after completion, exclusion or permanent deletion.
-  // Generate through two weeks ahead; a far-future series gets its first fortnight only.
-  materializeRepeats(day = kstDay(now())) {
+  // Weekly: two weeks ahead. Monthly: 35 days ahead so the next occurrence exists and is editable
+  // (an Nth-weekday rule can be 35 days apart, e.g. first Monday Jan 1 → Feb 5).
+  materializeRepeats(day = kstDay(now()), seriesId?: string) {
     this.db.exec('SAVEPOINT repeat_materialize');
     try {
-      for(const row of this.db.prepare('SELECT * FROM todo_series WHERE active = 1').all() as any[]) {
+      for(const row of this.db.prepare('SELECT * FROM todo_series WHERE active = 1 AND (? IS NULL OR id = ?)').all(seriesId ?? null, seriesId ?? null) as any[]) {
         const schedule = JSON.parse(row.schedule) as TodoSchedule;
         const template = JSON.parse(row.template);
-        const horizon = addScheduleDays(day > schedule.start ? day : schedule.start,14);
+        const horizon = addScheduleDays(day > schedule.start ? day : schedule.start,schedule.frequency === 'monthly' ? 35 : 14);
         const until = schedule.end < horizon ? schedule.end : horizon;
         let date = row.cursor;
         let scanned=0;
         while(date <= until && scanned++ < 366) {
-          if(!template.skipDates?.includes(date) && schedule.days!.includes(new Date(date+'T12:00:00Z').getUTCDay())) {
+          if(!template.skipDates?.includes(date) && scheduleMatchesDay(schedule,date)) {
             const t=this.addTodo({...template,scheduledDate:date});
             this.db.prepare('UPDATE todos SET series_id = ?, schedule = ? WHERE id = ?').run(row.id, row.schedule, t.id);
           }

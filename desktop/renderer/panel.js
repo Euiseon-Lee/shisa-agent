@@ -18,7 +18,7 @@ import { CALDAV_CARDS } from '../src/caldav-calendar.js';
 import { mailConnected, mailConnectedText, withMailAccount, withoutMailAccount } from '../src/mail-connect.js';
 import { mountModels } from './models-view.js';
 import { createFocusView } from './focus-view.js';
-import { recurrenceSummary } from '../src/recurring-todos.js';
+import { recurrenceSummary, weekdayLong } from '../src/recurring-todos.js';
 import { groupScheduledTodos, dateDistance, scheduleGroup, effectiveDate, scheduleOrder, reorderScheduleLocal, scheduleKeyMove } from '../src/schedule-groups.js';
 import { createProjectsView } from './projects-view.js';
 import { createCalendarView } from './calendar-view.js';
@@ -1497,6 +1497,27 @@ function openDatePicker(t, trigger, onSave) {
   const start=h('input',{type:'date',value:t.schedule?.start || day,max:'9999-12-30','aria-label':pt("personal.시작일")});
   const end=h('input',{type:'date',value:t.schedule?.end || plus(day,14),max:'9999-12-31','aria-label':pt("personal.종료일")});
   const days=new Set(t.schedule?.days || [1,2,3,4,5]);
+  const frequency=h('select',{'aria-label':tr('panel.repeat_frequency')},
+    h('option',{value:'weekly',text:tr('panel.repeat_frequency_weekly')}),
+    h('option',{value:'monthly',text:tr('panel.repeat_frequency_monthly')}));
+  frequency.value=t.schedule?.frequency || 'weekly';
+  const monthDay=h('select',{'aria-label':tr('panel.repeat_month_day')},
+    ...Array.from({length:31},(_,i)=>h('option',{value:String(i+1),text:tr('panel.repeat_monthly',{day:i+1})})));
+  monthDay.value=String(t.schedule?.monthDay || Number(start.value.slice(8,10)));
+  // 매월 반복 기준: 날짜(15일) · 요일(둘째 주 화요일, 마지막 주 금요일). 새로 고르면 시작일의 주·요일로 채운다
+  const monthBy=h('select',{'aria-label':tr('panel.repeat_month_by')},
+    h('option',{value:'day',text:tr('panel.repeat_by_day')}),
+    h('option',{value:'weekday',text:tr('panel.repeat_by_weekday')}));
+  monthBy.value=t.schedule?.monthWeek!==undefined?'weekday':'day';
+  const startDate=new Date(start.value+'T12:00:00');
+  const monthWeek=h('select',{'aria-label':tr('panel.repeat_month_week')},
+    ...[1,2,3,4,-1].map(w=>h('option',{value:String(w),text:tr(w===-1?'panel.repeat_week_last':`panel.repeat_week_${w}`)})));
+  // 29~31일(다섯째)은 언제나 그달 마지막 그 요일이라 「마지막 주」로 채운다
+  const startWeek=Math.ceil(startDate.getDate()/7);
+  monthWeek.value=String(t.schedule?.monthWeek ?? (startWeek>4?-1:startWeek));
+  const monthWeekday=h('select',{'aria-label':tr('panel.repeat_month_weekday')},
+    ...[1,2,3,4,5,6,0].map(d=>h('option',{value:String(d),text:weekdayLong(d)})));
+  monthWeekday.value=String(t.schedule?.monthWeekday ?? startDate.getDay());
   const error=h('p.date-error',{role:'alert'});
   const close=()=>{dialog.close();dialog.remove();trigger?.focus();};
   const constrain=()=>{
@@ -1514,7 +1535,29 @@ function openDatePicker(t, trigger, onSave) {
         days.has(value)?days.delete(value):days.add(value);button.setAttribute('aria-pressed',String(days.has(value)));error.textContent='';
       }});return button;
     }));
-  const repeat=h('div.schedule-repeat',null,h('div.schedule-label',{text:pt("personal.반복할 요일")}),weekdays);
+  const weekly=h('div.schedule-weekly',null,h('div.schedule-label',{text:pt("personal.반복할 요일")}),weekdays);
+  const byDay=h('div.schedule-month-day',null,h('label',null,tr('panel.repeat_month_day'),monthDay),h('p.schedule-note',{text:tr('panel.repeat_monthly_short')}));
+  const byWeekday=h('div.schedule-month-weekday',null,h('label',null,tr('panel.repeat_month_week'),monthWeek),h('label',null,tr('panel.repeat_month_weekday'),monthWeekday));
+  const monthly=h('div.schedule-monthly',null,h('label',null,tr('panel.repeat_month_by'),monthBy),byDay,byWeekday);
+  const repeat=h('div.schedule-repeat',null,h('label',null,tr('panel.repeat_frequency'),frequency),weekly,monthly);
+  const drawFrequency=()=>{
+    weekly.hidden=frequency.value==='monthly';monthly.hidden=frequency.value!=='monthly';
+    byDay.hidden=monthBy.value!=='day';byWeekday.hidden=monthBy.value!=='weekday';error.textContent='';
+  };
+  frequency.addEventListener('change',drawFrequency);
+  monthBy.addEventListener('change',drawFrequency);
+  drawFrequency();
+  // 그날이 반복하는 날인가(데몬 todo-schedule.ts scheduleMatchesDay 와 같은 규칙)
+  const repeatsOn=(d)=>{
+    const x=new Date(d+'T12:00:00');
+    if(frequency.value!=='monthly')return days.has(x.getDay());
+    if(monthBy.value==='weekday'){
+      if(x.getDay()!==Number(monthWeekday.value))return false;
+      const w=Number(monthWeek.value);
+      return w===-1 ? plus(d,7).slice(5,7)!==d.slice(5,7) : Math.ceil(x.getDate()/7)===w;
+    }
+    return x.getDate()===Math.min(Number(monthDay.value),new Date(x.getFullYear(),x.getMonth()+1,0).getDate());
+  };
   const note=h('p.schedule-note');
   const none=h('button.ghost.schedule-none',{type:'button',text:pt("personal.일정 미정"),onclick:()=>{date.value='';error.textContent='';}});
   const tabs=h('div.schedule-modes',{role:'group','aria-label':pt("personal.일정 방식")},...['once','range','repeat'].map((value,i)=>h('button.ghost',{
@@ -1534,13 +1577,18 @@ function openDatePicker(t, trigger, onSave) {
     }else{
       constrain();
       if(!start.value||!end.value||!start.checkValidity()||!end.checkValidity()) {error.textContent='시작일과 종료일을 입력해 주세요.';return;}
-      if(mode==='repeat'&&!days.size){error.textContent='반복할 요일을 하나 이상 선택해 주세요.';return;}
+      if(mode==='repeat'&&frequency.value!=='monthly'&&!days.size){error.textContent='반복할 요일을 하나 이상 선택해 주세요.';return;}
       if(mode==='repeat'){
+        // 기간 안에 한 번이라도 반복하는 날이 있나(요일 기준은 두 번 사이가 35일까지 벌어진다)
         let found=false;
-        for(let i=0;i<7;i++){const d=plus(start.value,i);if(d<=end.value&&days.has(new Date(d+'T12:00:00').getDay()))found=true;}
-        if(!found){error.textContent='기간 안에 선택한 요일이 없습니다.';return;}
+        for(let i=0;i<35;i++){
+          const d=plus(start.value,i);if(d>end.value)break;
+          if(repeatsOn(d)){found=true;break;}
+        }
+        if(!found){error.textContent=tr('panel.repeat_no_date');return;}
       }
-      patch={scheduledDate:start.value,schedule:{mode,start:start.value,end:end.value,...(mode==='repeat'?{days:[...days].sort()}: {})}};
+      const monthlyRule=monthBy.value==='weekday'?{frequency:'monthly',monthWeek:Number(monthWeek.value),monthWeekday:Number(monthWeekday.value)}:{frequency:'monthly',monthDay:Number(monthDay.value)};
+      patch={scheduledDate:start.value,schedule:{mode,start:start.value,end:end.value,...(mode==='repeat'?(frequency.value==='monthly'?monthlyRule:{days:[...days].sort()}): {})}};
     }
     close();
     if(onSave){onSave(patch);return;}

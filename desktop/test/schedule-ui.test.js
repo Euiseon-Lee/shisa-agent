@@ -3,7 +3,79 @@ import assert from 'node:assert/strict';
 import {loadPage,fakeCy} from './fake-dom.js';
 import {sidebarPrefs,OPTIONAL_TABS} from '../src/sidebar.js';
 import {localDay} from '../src/todos.js';
+globalThis.CSS ??= {escape:value=>String(value)};
 const timer=setInterval;globalThis.setInterval=(...args)=>{const h=timer(...args);h.unref();return h;};
+
+test('monthly picker loads, validates short ranges, saves monthly and switches back to weekdays',async()=>{
+ const today=localDay();
+ const task={id:'monthly-one',title:'월간 보고',source:'user',priority:2,scheduledDate:today,
+   schedule:{mode:'repeat',frequency:'monthly',monthDay:31,start:today,end:'9999-12-31'}};
+ const raw={generatedAt:new Date().toISOString(),todos:[task],projects:[],today:{date:today,items:[{...task,done:false}]}};
+ const cy=fakeCy({getLang:'ko',getDashboard:()=>({ok:true,data:raw}),todoEdit:()=>({ok:true}),getCharacter:'shisa'});
+ const page=await loadPage('panel',{cy});await page.settle();
+ page.click('#nav button[data-section="todos"]');await page.settle();
+ page.click('.row-today');
+ const dialog=page.$('.todo-date-dialog');
+ const [frequency,monthBy,monthDay]=dialog.querySelectorAll('select'); // 반복 주기 · 반복 기준(날짜/요일) · 날짜 · 주 · 요일
+ assert.equal(monthBy.value,'day');
+ assert.equal(frequency.value,'monthly');assert.equal(monthDay.value,'31');
+ assert.equal(dialog.querySelector('.schedule-weekly').hidden,true);
+ assert.match(dialog.querySelector('.schedule-monthly').textContent,/말일/);
+ const [start,end]=dialog.querySelectorAll('.schedule-dates input');
+ start.value='2028-02-01';end.value='2028-02-10';
+ const apply=()=>page.click([...dialog.querySelectorAll('button')].find(b=>b.textContent==='적용'));
+ apply();assert.match(dialog.querySelector('.date-error').textContent,/반복할 날짜가 없습니다/);
+ assert.equal(cy.__calls.some(([name])=>name==='todoEdit'),false);
+ end.value='2028-02-29';apply();await page.settle();
+ const saved=cy.__calls.find(([name])=>name==='todoEdit');
+ assert.deepEqual(saved[1],[task.id,{scheduledDate:'2028-02-01',schedule:{mode:'repeat',start:'2028-02-01',end:'2028-02-29',frequency:'monthly',monthDay:31}}]);
+ page.click('.row-today');const again=page.$('.todo-date-dialog');
+ const weekly=again.querySelector('select');
+ weekly.value='weekly';weekly.dispatchEvent(new Event('change'));
+ assert.equal(again.querySelector('.schedule-monthly').hidden,true);
+ page.click([...again.querySelectorAll('button')].find(b=>b.textContent==='적용'));await page.settle();
+ const last=cy.__calls.filter(([name])=>name==='todoEdit').at(-1)[1][1].schedule;
+ assert.deepEqual(last.days,[1,2,3,4,5]);assert.equal(last.monthDay,undefined);assert.equal(last.frequency,undefined);
+ assert.equal(page.errors.length,0);
+});
+test('monthly picker by weekday: loads 2nd Tuesday, switches to last Friday, validates and saves',async()=>{
+ const today=localDay();
+ const task={id:'monthly-wd',title:'월간 회의',source:'user',priority:2,scheduledDate:today,
+   schedule:{mode:'repeat',frequency:'monthly',monthWeek:2,monthWeekday:2,start:today,end:'9999-12-31'}};
+ const raw={generatedAt:new Date().toISOString(),todos:[task],projects:[],today:{date:today,items:[{...task,done:false}]}};
+ const cy=fakeCy({getLang:'ko',getDashboard:()=>({ok:true,data:raw}),todoEdit:()=>({ok:true}),getCharacter:'shisa'});
+ const page=await loadPage('panel',{cy});await page.settle();
+ page.click('#nav button[data-section="todos"]');await page.settle();
+ page.click('.row-today');
+ const dialog=page.$('.todo-date-dialog');
+ const [frequency,monthBy,,monthWeek,monthWeekday]=dialog.querySelectorAll('select');
+ assert.equal(frequency.value,'monthly');assert.equal(monthBy.value,'weekday');
+ assert.equal(monthWeek.value,'2');assert.equal(monthWeekday.value,'2');
+ assert.equal(dialog.querySelector('.schedule-month-day').hidden,true);
+ assert.equal(dialog.querySelector('.schedule-month-weekday').hidden,false);
+ monthWeek.value='-1';monthWeekday.value='5'; // 마지막 주 금요일
+ const [start,end]=dialog.querySelectorAll('.schedule-dates input');
+ const apply=()=>page.click([...dialog.querySelectorAll('button')].find(b=>b.textContent==='적용'));
+ start.value='2028-02-01';end.value='2028-02-20';apply(); // 2월 마지막 금요일(25일)이 기간 밖
+ assert.match(dialog.querySelector('.date-error').textContent,/반복할 날짜가 없습니다/);
+ end.value='2028-02-28';apply();await page.settle();
+ const saved=cy.__calls.find(([name])=>name==='todoEdit');
+ assert.deepEqual(saved[1],[task.id,{scheduledDate:'2028-02-01',schedule:{mode:'repeat',start:'2028-02-01',end:'2028-02-28',frequency:'monthly',monthWeek:-1,monthWeekday:5}}]);
+ assert.equal(page.errors.length,0);
+});
+test('monthly picker by weekday: a start date on the 29th~31st defaults to the last week',async()=>{
+ const today=localDay();
+ const task={id:'range-31',title:'기간 할 일',source:'user',priority:2,scheduledDate:today,schedule:{mode:'range',start:'2028-03-31',end:'2028-04-10'}};
+ const raw={generatedAt:new Date().toISOString(),todos:[task],projects:[],today:{date:today,items:[{...task,done:false}]}};
+ const page=await loadPage('panel',{cy:fakeCy({getLang:'ko',getDashboard:()=>({ok:true,data:raw}),getCharacter:'shisa'})});await page.settle();
+ page.click('#nav button[data-section="todos"]');await page.settle();
+ page.click('.row-today');
+ const [,,,monthWeek,monthWeekday]=page.$('.todo-date-dialog').querySelectorAll('select');
+ assert.equal(monthWeek.value,'-1','3/31 금요일은 다섯째 금요일 = 마지막 주');
+ assert.equal(monthWeekday.value,'5');
+ page.click([...page.$('.todo-date-dialog').querySelectorAll('button')].find(b=>b.textContent==='취소'));await page.settle();
+ assert.equal(page.errors.length,0);
+});
 test('overview stays visible without Today tab; outside header, direct completion, ordered navigation and schedule picker',async()=>{
  const today=localDay(),task={id:'test-one',title:'UI schedule task',priority:2,source:'user',scheduledDate:today};
  const raw={generatedAt:new Date().toISOString(),todos:[task],projects:[],today:{date:today,items:[{...task,done:false}]}};

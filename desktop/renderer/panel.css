@@ -1150,7 +1150,7 @@ button.rules-chip.on, button.rules-chip:hover { background: var(--accent-soft); 
 .models-card.empty { align-items: center; } /* [설치 열기]가 카드 폭 끝까지 늘어나지 않게 */
 .model-row { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 650; }
 .model-row > span { width: 44px; flex: none; }
-.model-row select {
+.model-row select, .todo-date-dialog select {
   flex: 1;
   min-width: 0;
   padding: 7px 10px;
@@ -1161,7 +1161,10 @@ button.rules-chip.on, button.rules-chip:hover { background: var(--accent-soft); 
   font: inherit;
   font-weight: 450;
 }
-.model-row select:focus { outline: none; border-color: var(--accent); }
+.model-row select:focus, .todo-date-dialog select:focus { outline: none; border-color: var(--accent); }
+/* 날짜 창의 드롭다운은 흰 바탕(옆 날짜 칸과 같게) — 창 바탕과 같은 색이면 고를 수 있는 칸으로 안 보인다. 어두운 테마는 그대로 */
+.todo-date-dialog select { background: #ffffff; }
+@media (prefers-color-scheme: dark) { .todo-date-dialog select { background: var(--card); } }
 .model-list { margin: 0; padding-left: 18px; display: grid; gap: 2px; font-size: 12.5px; }
 .model-list code { font-size: 12px; }
 .models-note { margin: 0 0 8px; word-break: keep-all; }
@@ -1757,6 +1760,11 @@ button.ai-add { align-self: flex-start; }
 .todo-date-dialog label, .schedule-label { font-size:12px; color:var(--muted); }
 .todo-date-dialog input[type=date] { display:block; min-width:0; margin-top:6px; height:40px; font-size:14px; border:1px solid var(--line); border-radius:7px; }
 .schedule-weekdays { display:flex; gap:3px; margin:8px 0 12px; }
+.schedule-repeat select { display:block; width:100%; min-width:0; margin:6px 0 12px; }
+.schedule-monthly .schedule-note { margin:0 0 12px; }
+/* 요일 기준: 주와 요일을 나란히 */
+.schedule-month-weekday { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.schedule-month-weekday[hidden], .schedule-month-day[hidden] { display:none; }
 .schedule-weekdays button { flex:1; min-width:0; padding:7px 0; font-size:12px; }
 .schedule-note { margin:14px 0 0; font-size:12px; line-height:1.5; color:var(--muted); }
 .todo-date-dialog .date-footer { align-items:center; margin-top:18px; gap:4px; }

@@ -270,6 +270,10 @@ type Bubble = {
 - `appliedRule?`, `doneBy?: user|auto|briefing`, `autoReason?`, `autoEvidence?`
 - `projectId?`: 묶인 직접 만든 프로젝트
 - `projectOrder?`: 그 프로젝트 안 순서(작을수록 위). 묶였을 때만
+- `scheduledDate?`: 예정일(`YYYY-MM-DD`).
+- `schedule?`: 기간 `{ mode: "range", start, end }`, 요일 반복 `{ mode: "repeat", start, end, days: [1,3,5] }`, 월 반복 `{ mode: "repeat", start, end, frequency: "monthly", monthDay: 15 }`. 생성·수정 API에서 받으며 `null`은 해제한다. 날짜는 시작일과 종료일을 포함하고 종료일은 시작일보다 뒤여야 한다. `end: "9999-12-31"`은 종료일 없음이다.
+- 월 반복의 `monthDay`는 1~31 정수. 해당 날짜가 없는 달에는 말일에 생성한다(31일 → 2월 28일/29일). 기존 `frequency` 없는 반복은 요일 반복이다. 반복 항목은 회차별로 완료하고, 수정 시 완료·진행 중 기록을 유지한다. 요일 반복은 14일, 월 반복은 35일 앞까지 생성하며 삭제한 회차는 재생성하지 않는다.
+- 월 반복(요일 기준)은 `{ mode: "repeat", start, end, frequency: "monthly", monthWeek: 2, monthWeekday: 2 }`(둘째 주 화요일). `monthWeek`는 1~4 또는 -1(마지막 주), `monthWeekday`는 0(일)~6(토). N번째는 그달 1~7일이 첫째 주, 8~14일이 둘째 주…이고, 마지막 주는 그달의 마지막 그 요일이다. 다섯째 주는 받지 않는다. `monthDay`와 `monthWeek`·`monthWeekday`는 함께 쓰지 않는다.
 
 할 일 순서는 우선순위 묶음 안에서 `sort`(작을수록 위, 없으면 만든 순서로 맨 아래)를 따른다. 패널에서 끌거나 키보드로 옮기면 그 묶음을 0부터 다시 매긴다. 브리핑·규칙·「오늘」·되살리기로 우선순위가 바뀐 할 일은 새 묶음 맨 아래로 가고, 다른 줄의 순서는 그대로다. 새로 생긴 할 일도 맨 아래다.
 
