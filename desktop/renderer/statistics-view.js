@@ -71,7 +71,7 @@ export function createStatisticsView({h,cy,root}) {
         })))));
     }
     function chart(kind,title) {
-      return h('section.card.activity-chart',{'aria-label':title},h('div.activity-chart-heading',null,h('h3',{text:title}),h('span.muted.small',{text:'하루 8시간 기준 / 오전: 연보라 / 오후: 보라'})),
+      return h('section.card.activity-chart',{'aria-label':title},h('div.activity-chart-heading',null,h('h3',{text:title}),h('span.muted.small',{text:'하루 8시간 기준 / 오전: 빨강 / 오후: 노랑'})),
         h('div.activity-scroll',{role:'region','aria-label':title+' 날짜별 기록',tabindex:'0'},h('div.activity-grid.focus-grid.'+period,null,cells.map(date=>{
           if(!date)return h('div.activity-placeholder',{'aria-hidden':'true'});
           const d=byDay.get(date), future=date>now, value=(d?.amSeconds||0)+(d?.pmSeconds||0);
@@ -84,7 +84,7 @@ export function createStatisticsView({h,cy,root}) {
         }))));
     }
     const d=byDay.get(picked), sum=statsSummary(days,now), completed=sum.completed, focus=sum.focus;
-    const list=(title,items,empty)=>h('section.activity-task-list',null,h('h4',{text:`${title} ${items.length}개`}),items.length?h('ul',null,items.map(t=>h('li',null,h('span',{text:t.title}),t.doneAt?h('time.muted.small',{text:new Date(t.doneAt).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',hour12:false})}):null))):h('p.muted.small',{text:empty}));
+    const list=(title,items,empty)=>h('section.activity-task-list',null,h('h4',{text:`${title} ${items.length}개`}),items.length?h(items.length>10?'ul.scrolls':'ul',null,items.map(t=>h('li',null,h('span',{text:t.title}),t.doneAt?h('time.muted.small',{text:new Date(t.doneAt).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',hour12:false})}):null))):h('p.muted.small',{text:empty}));
     root.replaceChildren(
       calendarToolbar({h,stat:true,title:period==='month'?`${Number(r.from.slice(0,4))}년 ${Number(r.from.slice(5,7))}월`:dateRange(r.from,r.to,{long:true}),
         today:'오늘',previous:'이전 기간',next:'다음 기간',viewLabel:'통계 기간',views:[{id:'week',label:'주'},{id:'month',label:'월'}],view:period,
@@ -94,11 +94,14 @@ export function createStatisticsView({h,cy,root}) {
       ...(pending?[h('p.muted.small',{role:'status',text:'기록을 불러오고 있어요.'})]:error?[h('div',{role:'alert'},h('span',{text:error}),button('다시 시도',refresh))]:[h('div.stats-metrics',null,metric('총 완료 개수',`${completed}개`),metric('총 집중 시간',fmtDuration(focus)),metric('집중 기록이 있는 날',`${sum.focusDays}일`),metric('하루 평균 집중 시간',fmtDuration(sum.avg))),
         h('p.muted.small.stats-basis',{text:statsBasisText(sum)})]),
       period==='month'?chart('focus','월간 활동 기록'):completionChart(),...(period==='month'?[]:[chart('focus','집중 기록')]),
-      h('section.card.activity-detail',{'aria-label':'일별 기록'},h('h3',{text:`${numericDate(picked,{weekday:true})} 하루 기록`}),h('p.muted.small',{text:'위 기록에서 날짜를 선택하면 해당 날짜의 기록을 볼 수 있어요.'}),
-        !d?h('p.muted',{text:pending?'기록을 불러오고 있어요.':'기록을 불러온 뒤 확인할 수 있어요.'}):h('div',null,
+      h('section.card.activity-detail',{'aria-label':'일별 기록'},h('h3',{text:`${numericDate(picked,{weekday:true})} 하루 기록`}),
+        !d?h('p.muted',{text:pending?'기록을 불러오고 있어요.':'기록을 불러온 뒤 확인할 수 있어요.'}):
+        // 쉬는 날이고 기록이 없으면 0분 카드와 빈 목록 대신 한 줄로 알린다(위 그래프에서 흐리게 둔 것과 맞춤)
+        isOffDay(d)&&!hasRecord(d)?h('div.activity-rest',null,h('p.muted',{text:`쉬는 날${d.offLabel?`(${d.offLabel})`:''}이라 집중 기록과 완료한 할 일이 없어요.`}),
+          d.doing.length?h('div.activity-tasks',null,list('진행 중',d.doing,'')):null):h('div',null,
           h('div.activity-halves',null,metric('오전 집중 시간',fmtDuration(d.amSeconds),'.focus-am-card'),metric('오후 집중 시간',fmtDuration(d.pmSeconds),'.focus-pm-card')),
           h('div.activity-tasks',null,list('완료',d.completed,'이날 완료한 할 일이 없어요.'),list('진행 중',d.doing,'이날 진행 중으로 기록된 할 일이 없어요.')),
-          h('p.muted.small',{text:'완료한 할 일은 완료 처리한 날짜에 표시해요. 진행 중은 이날 진행 중 상태였던 할 일이며, 이날 완료한 항목은 완료에만 표시해요.'}),
+          h('p.muted.small',{text:`진행 중인 할 일을 ${picked===now?'오늘':'이날'} 완료했다면 완료 목록에만 표시돼요.`}),
           null)));
   }
   // Focus events are frequent. Batch them, and only refresh the visible statistics.
