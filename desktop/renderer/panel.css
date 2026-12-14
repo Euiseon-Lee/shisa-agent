@@ -665,7 +665,35 @@ button.setup-copy { padding: 2px 8px; font-size: 11.5px; }
 .todo.row .t { user-select: none; -webkit-user-select: none; }
 .todo.row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .todo.row.open { background: var(--code); }
-.todo.row .check { width: 16px; height: 16px; margin: 0; flex: none; cursor: pointer; accent-color: var(--ok); }
+.todo.row .check, .overview-todo input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-grid;
+  place-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0;
+  flex: none;
+  box-sizing: border-box;
+  border: 1.5px solid #767676;
+  border-radius: 4px;
+  background: #ffffff;
+  color: var(--todo-check, var(--accent));
+  cursor: pointer;
+}
+.todo.row .check::after, .overview-todo input[type="checkbox"]::after {
+  content: '';
+  width: 8px;
+  height: 4px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: translateY(-1px) rotate(-45deg);
+  visibility: hidden;
+}
+.todo.row .check:checked::after, .overview-todo input[type="checkbox"]:checked::after { visibility: visible; }
+.todo.row .check:focus-visible, .overview-todo input[type="checkbox"]:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.todo.row .check:disabled, .overview-todo input[type="checkbox"]:disabled { cursor: default; }
 .todo .chip.mine { flex: none; }
 .todo .chip { flex: none; }
 #sec-todos input[type="text"], #sec-todos input[type="url"], #sec-todos textarea, #sec-todos select,
@@ -674,6 +702,8 @@ button.setup-copy { padding: 2px 8px; font-size: 11.5px; }
 }
 #sec-todos input:focus, #sec-todos textarea:focus, #sec-todos select:focus,
 #sec-today input:focus, #sec-today textarea:focus, #sec-today select:focus { border-color: var(--accent); }
+#sec-todos .check:focus, #sec-today .check:focus,
+.todo.row .check:focus, .overview-todo input[type="checkbox"]:focus { border-color: var(--todo-check, var(--accent)); }
 #sec-todos select.prio, #sec-today select.prio { padding: 3px 4px; font-size: 12px; flex: none; }
 .todo-add { display: flex; gap: 8px; align-items: stretch; margin: 4px 0 6px; } /* 입력칸·우선순위·[추가] 높이를 맞춘다 */
 .todo-add input { flex: 1; min-width: 0; }
@@ -1656,6 +1686,7 @@ button.ai-add { align-self: flex-start; }
 :root { --schedule-coral: #ff7187; --schedule-yellow: #f4d44e; --schedule-apricot: #ffa66b; --schedule-mint: #67C9B2; }
 .group.bucket-today h2::before { background: #a08aef; }
 .group.bucket-tomorrow h2::before { background:#78b9df; }
+.group.bucket-tomorrow { --todo-check:#78b9df; }
 .group.bucket-tomorrow .schedule-head .chip { color:#397da6; }
 .group.bucket-tomorrow .todo.row .date-tag.future { background:#e1f1ff; color:#397da6; }
 @media (prefers-color-scheme:dark) {
@@ -1680,7 +1711,13 @@ button.ai-add { align-self: flex-start; }
  :is(.todo.row, .todo-add) .date-tag.future.later { background: #513824; color: #ffbd8c; }
 }
 
-/* Count chips keep their neutral background and inherit each schedule tone. */
+/* Check marks use the group marker's background, independently of the darker text ink. */
+.group.bucket-overdue { --todo-check: var(--schedule-coral); }
+.group.bucket-today, .overview-todo { --todo-check: #a08aef; }
+.group.bucket-week { --todo-check: var(--schedule-yellow); }
+.group.bucket-later { --todo-check: var(--schedule-apricot); }
+.group.bucket-undated { --todo-check: var(--schedule-mint); }
+.group:is(.bucket-overdue, .bucket-today, .bucket-tomorrow, .bucket-week, .bucket-later, .bucket-undated) h2::before { background: var(--todo-check); }
 .group.bucket-overdue .schedule-head .chip { color: var(--schedule-coral-ink); }
 .group.bucket-today .schedule-head .chip { color: var(--accent); }
 .group.bucket-week .schedule-head .chip { color: var(--schedule-yellow-ink); }
@@ -1729,7 +1766,6 @@ button.ai-add { align-self: flex-start; }
 .overview-today h2 { margin:0; font-size:14px; }
 .overview-today .overview-todo { display:flex; align-items:center; gap:10px; padding:9px 0; border-top:1px solid var(--line); }
 .overview-today .overview-todo:first-of-type { margin-top:10px; }
-.overview-todo input { accent-color:var(--accent); }
 .overview-todo .t { flex:1; min-width:0; overflow-wrap:anywhere; }
 .overview-todo.is-done .t { color:var(--muted); text-decoration:line-through; }
 
