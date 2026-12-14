@@ -107,7 +107,7 @@ test("Connections: 뇌가 Codex 면 MCP 커넥터 줄은 경고 + 「Claude Code
   const { c } = make({}, { brain: { provider: "codex" } });
   const { rows } = await c.list();
   assert.equal(byId(rows, "connector:mail").state, "warn");
-  assert.match(byId(rows, "connector:mail").detail!, /^MCP 연결\(메일·이슈·캘린더·Slack\)은 Claude Code 뇌일 때만 읽어요 · /);
+  assert.match(byId(rows, "connector:mail").detail!, /^MCP 연결\(메일, 이슈, 캘린더, Slack\)은 Claude Code 뇌일 때만 읽어요 · /);
   assert.equal(byId(rows, "connector:slack").state, "ok");
   const cc = (await make().c.list()).rows;
   assert.doesNotMatch(byId(cc, "connector:mail").detail!, /Claude Code 뇌일 때만/);

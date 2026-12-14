@@ -174,7 +174,7 @@ export function buildContext(store: Store, now = new Date(), opts: { selfId?: st
   if (weather) lines.push(weather);
   const profile = profileContext(store, { now, selfId: opts.selfId });
   if (profile) lines.push("", profile);
-  const kg = kgContext(store, { limit: 5, query: opts.query }); // 백필로 쌓은 업무 엔티티(프로젝트·사람·이슈·결정)
+  const kg = kgContext(store, { limit: 5, query: opts.query, now }); // 세션과 지식그래프에 같은 기준 시각을 쓴다
   if (kg) lines.push("", kg);
   const meetings = upcomingMeetings(store, now);
   const cal = readCalendarState(store);
