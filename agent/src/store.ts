@@ -1,7 +1,8 @@
 import { installActivityTracking } from './activity-statistics.ts';
 import { invitationDates, type EventDates } from './todo-event-date.ts';
 import { parseTodoReminder, type TodoReminder } from './todo-reminder.ts';
-import { parseSchedule, addScheduleDays, scheduleMatchesDay, scheduledViewDate, type TodoSchedule } from "./todo-schedule.ts";
+import { parseSchedule, addScheduleDays, scheduleMatchesDay, repeatWorkDay, scheduledViewDate, type TodoSchedule } from "./todo-schedule.ts";
+import { isWorkDay } from "./work-hours.ts";
 // 로컬 지식그래프 + 작업 상태. node:sqlite 하나에 다 담는다(~/.cy-agent/cy.db).
 import { localDate } from "./calendar.ts";
 import { chmodSync } from "node:fs";
@@ -15,7 +16,7 @@ export type Node = { id: string; kind: string; label: string; props: Record<stri
 export type Todo = EventDates & {
   reminder?: TodoReminder;
   id: string; title: string; source: string; link?: string; priority: number; status: string; created: string;
-  schedule?: TodoSchedule; seriesId?: string;
+  schedule?: TodoSchedule; seriesId?: string; repeatOn?: string;
   scheduleSort?: number; scheduledDate?: string; doneAt?: string; irrelevantAt?: string;
   note?: string; updated?: string; userEdited?: TodoField[]; // 사용자가 직접 고친 필드 — 브리핑이 덮어쓰지 않는다
   doneBy?: TodoDoneBy;          // 끝낸 주체(열린 할 일엔 없음)
@@ -127,6 +128,7 @@ function todoRow(r: any): Todo {
     id: r.id, title: r.title, source: r.source, ...(r.link ? { link: r.link } : {}), priority: r.priority, status: r.status, created: r.created,
     ...(r.schedule ? { schedule: JSON.parse(r.schedule) as TodoSchedule } : {}),
     ...(r.series_id ? { seriesId: r.series_id } : {}),
+    ...(r.repeat_on && r.scheduled_date && r.repeat_on !== r.scheduled_date ? { repeatOn: r.repeat_on } : {}), // 쉬는 날이라 옮긴 반복 회차의 원래 날짜
     ...(r.reminder ? {reminder:JSON.parse(r.reminder)} : {}),
     ...(r.scheduled_date ? { scheduledDate: scheduledViewDate(r.schedule ? JSON.parse(r.schedule) : undefined, r.scheduled_date, kstDay(now())) } : {}),
     ...invitationDates({title:r.title,description:r.description,note:r.note,created:r.created,scheduledDate:r.scheduled_date,schedule:r.schedule,dateManual:!!r.date_manual}),
@@ -176,7 +178,7 @@ export class Store {
   private migrate() {
     const cols = new Set((this.db.prepare("PRAGMA table_info(todos)").all() as any[]).map((c) => c.name));
     const add: [string, string][] = [
-      ["schedule_sort", "REAL"], ["schedule", "TEXT"], ["series_id", "TEXT"],
+      ["schedule_sort", "REAL"], ["schedule", "TEXT"], ["series_id", "TEXT"], ["repeat_on", "TEXT"], // 반복 규칙상 날짜(쉬는 날이라 앞 근무일로 당겼으면 scheduled_date 와 다르다)
       ["scheduled_date", "TEXT"], ["done_at", "TEXT"], ["irrelevant_at", "TEXT"], ["date_manual", "INTEGER NOT NULL DEFAULT 0"], ["reminder", "TEXT"],
       ["note", "TEXT"], ["updated", "TEXT"], ["user_edited", "TEXT NOT NULL DEFAULT '[]'"],
       ["done_by", "TEXT"], ["auto_reason", "TEXT"], ["auto_evidence", "TEXT"], ["auto_reverted", "INTEGER NOT NULL DEFAULT 0"],
@@ -445,7 +447,7 @@ export class Store {
   }
 
   // Durable cursor prevents recreation after completion, exclusion or permanent deletion.
-  // Weekly: two weeks ahead. Monthly: 35 days ahead so the next occurrence exists and is editable
+  // Weekly: two weeks ahead. Monthly: 35 days ahead, yearly: 400 days (a year plus a moved-holiday margin), so the next occurrence exists and is editable
   // (an Nth-weekday rule can be 35 days apart, e.g. first Monday Jan 1 → Feb 5).
   materializeRepeats(day = kstDay(now()), seriesId?: string) {
     this.db.exec('SAVEPOINT repeat_materialize');
@@ -453,21 +455,48 @@ export class Store {
       for(const row of this.db.prepare('SELECT * FROM todo_series WHERE active = 1 AND (? IS NULL OR id = ?)').all(seriesId ?? null, seriesId ?? null) as any[]) {
         const schedule = JSON.parse(row.schedule) as TodoSchedule;
         const template = JSON.parse(row.template);
-        const horizon = addScheduleDays(day > schedule.start ? day : schedule.start,schedule.frequency === 'monthly' ? 35 : 14);
+        const horizon = addScheduleDays(day > schedule.start ? day : schedule.start,schedule.frequency === 'yearly' ? 400 : schedule.frequency === 'monthly' ? 35 : 14);
         const until = schedule.end < horizon ? schedule.end : horizon;
         let date = row.cursor;
         let scanned=0;
         while(date <= until && scanned++ < 366) {
           if(!template.skipDates?.includes(date) && scheduleMatchesDay(schedule,date)) {
-            const t=this.addTodo({...template,scheduledDate:date});
-            this.db.prepare('UPDATE todos SET series_id = ?, schedule = ? WHERE id = ?').run(row.id, row.schedule, t.id);
+            // 쉬는 날이면 앞 근무일로. 옮긴 날에 이 반복 회차가 이미 있으면(평일 반복의 공휴일 등) 만들지 않는다
+            const target=this.repeatTarget(schedule,date);
+            if(!this.db.prepare('SELECT 1 FROM todos WHERE series_id = ? AND (scheduled_date = ? OR repeat_on = ?) LIMIT 1').get(row.id,target,date)) {
+              const t=this.addTodo({...template,scheduledDate:target});
+              this.db.prepare('UPDATE todos SET series_id = ?, schedule = ?, repeat_on = ? WHERE id = ?').run(row.id, row.schedule, date, t.id);
+            }
           }
           date=addScheduleDays(date,1);
         }
         this.db.prepare('UPDATE todo_series SET cursor = ? WHERE id = ?').run(date,row.id);
       }
+      this.alignRepeats();
       this.db.exec('RELEASE repeat_materialize');
     } catch(e) {this.db.exec('ROLLBACK TO repeat_materialize; RELEASE repeat_materialize');throw e;}
+  }
+
+  // 일하는 날 기준(근무 요일, 쉬는 날 — main 이 설정에서 읽어 넣는다). 없으면(테스트 등) 반복 회차를 옮기지 않는다
+  workCalendar?: () => { workDays: number[]; offDays: string[] };
+  private repeatTarget(schedule: TodoSchedule, date: string): string {
+    const wc = this.workCalendar?.();
+    return wc ? repeatWorkDay(schedule, date, (d) => isWorkDay(wc, d), wc.workDays, kstDay(now())) : date;
+  }
+  // 쉬는 날이나 근무 요일을 바꾼 뒤에도 맞도록, 아직 손대지 않은 앞으로의 반복 회차를 규칙상 날짜에서 다시 옮긴다.
+  // 완료, 진행 중, 직접 고친 회차는 그대로. 옮길 날에 같은 반복 회차가 이미 있으면 이 회차는 지운다
+  private alignRepeats() {
+    if (!this.workCalendar) return;
+    const today = kstDay(now());
+    const rows = this.db.prepare(`SELECT t.id, t.series_id, t.scheduled_date, coalesce(t.repeat_on, t.scheduled_date) AS rule_date, s.schedule FROM todos t JOIN todo_series s ON s.id = t.series_id
+      WHERE s.active = 1 AND t.status = 'open' AND t.trashed_at IS NULL AND coalesce(t.doing,0) = 0 AND t.user_edited = '[]'
+        AND t.scheduled_date >= ? AND coalesce(t.repeat_on, t.scheduled_date) >= ?`).all(today, today) as any[];
+    for (const r of rows) {
+      const target = this.repeatTarget(JSON.parse(r.schedule) as TodoSchedule, r.rule_date);
+      if (target === r.scheduled_date) continue;
+      if (this.db.prepare('SELECT 1 FROM todos WHERE series_id = ? AND id <> ? AND scheduled_date = ? LIMIT 1').get(r.series_id, r.id, target)) this.db.prepare('DELETE FROM todos WHERE id = ?').run(r.id);
+      else this.db.prepare('UPDATE todos SET scheduled_date = ?, repeat_on = ? WHERE id = ?').run(target, r.rule_date, r.id);
+    }
   }
 
   // Series are independent of occurrence completion and the rolling generation window.
@@ -589,7 +618,7 @@ export class Store {
         }
         if(schedule?.mode==='repeat') {
           const {schedule: old, seriesId, ...template}=current;
-          const skipDates=current.seriesId ? (this.db.prepare('SELECT scheduled_date FROM todos WHERE series_id = ? AND id <> ?').all(current.seriesId,id) as any[]).map(r=>r.scheduled_date) : [];
+          const skipDates=current.seriesId ? (this.db.prepare('SELECT scheduled_date, repeat_on FROM todos WHERE series_id = ? AND id <> ?').all(current.seriesId,id) as any[]).flatMap(r=>r.repeat_on?[r.scheduled_date,r.repeat_on]:[r.scheduled_date]) : [];
           const created=this.addRepeatingTodo({...template,schedule},'user',current.seriesId?from:undefined,skipDates);
           this.db.prepare('DELETE FROM todos WHERE id = ?').run(created.id);
           this.db.prepare('UPDATE todos SET schedule = ?, series_id = ?, scheduled_date = ? WHERE id = ?').run(JSON.stringify(schedule),created.seriesId!,created.scheduledDate!,id);

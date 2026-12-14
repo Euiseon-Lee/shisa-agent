@@ -18,7 +18,7 @@ import { CALDAV_CARDS } from '../src/caldav-calendar.js';
 import { mailConnected, mailConnectedText, withMailAccount, withoutMailAccount } from '../src/mail-connect.js';
 import { mountModels } from './models-view.js';
 import { createFocusView } from './focus-view.js';
-import { recurrenceSummary, weekdayLong } from '../src/recurring-todos.js';
+import { recurrenceSummary, weekdayLong, firstRepeat, needsLastDayNote } from '../src/recurring-todos.js';
 import { groupScheduledTodos, dateDistance, scheduleGroup, effectiveDate, scheduleOrder, reorderScheduleLocal, scheduleKeyMove } from '../src/schedule-groups.js';
 import { createProjectsView } from './projects-view.js';
 import { createCalendarView } from './calendar-view.js';
@@ -1499,10 +1499,15 @@ function openDatePicker(t, trigger, onSave) {
   const days=new Set(t.schedule?.days || [1,2,3,4,5]);
   const frequency=h('select',{'aria-label':tr('panel.repeat_frequency')},
     h('option',{value:'weekly',text:tr('panel.repeat_frequency_weekly')}),
-    h('option',{value:'monthly',text:tr('panel.repeat_frequency_monthly')}));
+    h('option',{value:'monthly',text:tr('panel.repeat_frequency_monthly')}),
+    h('option',{value:'yearly',text:tr('panel.repeat_frequency_yearly')}));
   frequency.value=t.schedule?.frequency || 'weekly';
+  // 매년 반복: 반복할 달(처음에는 시작일의 달). 그 아래 기준(날짜, 요일)은 매월과 같다
+  const yearMonth=h('select',{'aria-label':tr('panel.repeat_year_month')},
+    ...Array.from({length:12},(_,i)=>h('option',{value:String(i+1),text:tr('panel.repeat_month_n',{month:i+1})})));
+  yearMonth.value=String(t.schedule?.yearMonth || Number(start.value.slice(5,7)));
   const monthDay=h('select',{'aria-label':tr('panel.repeat_month_day')},
-    ...Array.from({length:31},(_,i)=>h('option',{value:String(i+1),text:tr('panel.repeat_monthly',{day:i+1})})));
+    ...Array.from({length:31},(_,i)=>h('option',{value:String(i+1),text:tr('panel.repeat_day_n',{day:i+1})})));
   monthDay.value=String(t.schedule?.monthDay || Number(start.value.slice(8,10)));
   // 매월 반복 기준: 날짜(15일) · 요일(둘째 주 화요일, 마지막 주 금요일). 새로 고르면 시작일의 주·요일로 채운다
   const monthBy=h('select',{'aria-label':tr('panel.repeat_month_by')},
@@ -1536,28 +1541,28 @@ function openDatePicker(t, trigger, onSave) {
       }});return button;
     }));
   const weekly=h('div.schedule-weekly',null,h('div.schedule-label',{text:pt("personal.반복할 요일")}),weekdays);
-  const byDay=h('div.schedule-month-day',null,h('label',null,tr('panel.repeat_month_day'),monthDay),h('p.schedule-note',{text:tr('panel.repeat_monthly_short')}));
+  const lastDayNote=h('p.schedule-note');
+  const byDay=h('div.schedule-month-day',null,h('label',null,tr('panel.repeat_month_day'),monthDay),lastDayNote);
+  const yearMonthRow=h('label.schedule-year-month',null,tr('panel.repeat_year_month'),yearMonth);
   const byWeekday=h('div.schedule-month-weekday',null,h('label',null,tr('panel.repeat_month_week'),monthWeek),h('label',null,tr('panel.repeat_month_weekday'),monthWeekday));
-  const monthly=h('div.schedule-monthly',null,h('label',null,tr('panel.repeat_month_by'),monthBy),byDay,byWeekday);
+  const monthly=h('div.schedule-monthly',null,yearMonthRow,h('label',null,tr('panel.repeat_month_by'),monthBy),byDay,byWeekday);
   const repeat=h('div.schedule-repeat',null,h('label',null,tr('panel.repeat_frequency'),frequency),weekly,monthly);
   const drawFrequency=()=>{
-    weekly.hidden=frequency.value==='monthly';monthly.hidden=frequency.value!=='monthly';
+    const byMonth=frequency.value==='monthly'||frequency.value==='yearly';
+    weekly.hidden=byMonth;monthly.hidden=!byMonth;yearMonthRow.hidden=frequency.value!=='yearly';
     byDay.hidden=monthBy.value!=='day';byWeekday.hidden=monthBy.value!=='weekday';error.textContent='';
+    // 「없는 달(해)은 말일」 안내는 고른 날짜가 없는 달이 있을 때만
+    const rule={frequency:frequency.value,yearMonth:Number(yearMonth.value),monthDay:Number(monthDay.value)};
+    lastDayNote.textContent=tr(frequency.value==='yearly'?'panel.repeat_yearly_short':'panel.repeat_monthly_short');
+    lastDayNote.hidden=!needsLastDayNote(rule);
   };
-  frequency.addEventListener('change',drawFrequency);
-  monthBy.addEventListener('change',drawFrequency);
+  // 매년으로 바꿨는데 종료일이 1년이 안 되면 한 번도 안 생길 수 있어 3년 뒤로 늘린다
+  frequency.addEventListener('change',()=>{
+    if(frequency.value==='yearly'&&start.value&&end.value&&end.value<plus(start.value,365))end.value=plus(start.value,365*3);
+    drawFrequency();
+  });
+  for(const el of [monthBy,monthDay,yearMonth])el.addEventListener('change',drawFrequency);
   drawFrequency();
-  // 그날이 반복하는 날인가(데몬 todo-schedule.ts scheduleMatchesDay 와 같은 규칙)
-  const repeatsOn=(d)=>{
-    const x=new Date(d+'T12:00:00');
-    if(frequency.value!=='monthly')return days.has(x.getDay());
-    if(monthBy.value==='weekday'){
-      if(x.getDay()!==Number(monthWeekday.value))return false;
-      const w=Number(monthWeek.value);
-      return w===-1 ? plus(d,7).slice(5,7)!==d.slice(5,7) : Math.ceil(x.getDate()/7)===w;
-    }
-    return x.getDate()===Math.min(Number(monthDay.value),new Date(x.getFullYear(),x.getMonth()+1,0).getDate());
-  };
   const note=h('p.schedule-note');
   const none=h('button.ghost.schedule-none',{type:'button',text:pt("personal.일정 미정"),onclick:()=>{date.value='';error.textContent='';}});
   const tabs=h('div.schedule-modes',{role:'group','aria-label':pt("personal.일정 방식")},...['once','range','repeat'].map((value,i)=>h('button.ghost',{
@@ -1577,18 +1582,14 @@ function openDatePicker(t, trigger, onSave) {
     }else{
       constrain();
       if(!start.value||!end.value||!start.checkValidity()||!end.checkValidity()) {error.textContent='시작일과 종료일을 입력해 주세요.';return;}
-      if(mode==='repeat'&&frequency.value!=='monthly'&&!days.size){error.textContent='반복할 요일을 하나 이상 선택해 주세요.';return;}
-      if(mode==='repeat'){
-        // 기간 안에 한 번이라도 반복하는 날이 있나(요일 기준은 두 번 사이가 35일까지 벌어진다)
-        let found=false;
-        for(let i=0;i<35;i++){
-          const d=plus(start.value,i);if(d>end.value)break;
-          if(repeatsOn(d)){found=true;break;}
-        }
-        if(!found){error.textContent=tr('panel.repeat_no_date');return;}
-      }
-      const monthlyRule=monthBy.value==='weekday'?{frequency:'monthly',monthWeek:Number(monthWeek.value),monthWeekday:Number(monthWeekday.value)}:{frequency:'monthly',monthDay:Number(monthDay.value)};
-      patch={scheduledDate:start.value,schedule:{mode,start:start.value,end:end.value,...(mode==='repeat'?(frequency.value==='monthly'?monthlyRule:{days:[...days].sort()}): {})}};
+      if(mode==='repeat'&&frequency.value==='weekly'&&!days.size){error.textContent='반복할 요일을 하나 이상 선택해 주세요.';return;}
+      const yearly=frequency.value==='yearly';
+      const monthlyRule={frequency:frequency.value,...(yearly?{yearMonth:Number(yearMonth.value)}:{}),...(monthBy.value==='weekday'?{monthWeek:Number(monthWeek.value),monthWeekday:Number(monthWeekday.value)}:{monthDay:Number(monthDay.value)})};
+      const schedule={mode,start:start.value,end:end.value,...(mode==='repeat'?(frequency.value==='monthly'||yearly?monthlyRule:{days:[...days].sort()}): {})};
+      // 반복은 첫 회차를 예정일로(쉬는 날이면 앞 근무일, 데몬과 같은 규칙). 기간 안에 반복하는 날이 없으면 알린다
+      const first=mode==='repeat'?firstRepeat(schedule,raw?.workCalendar,localDay()):null;
+      if(mode==='repeat'&&!first){error.textContent=tr('panel.repeat_no_date');return;}
+      patch={scheduledDate:first?first.date:start.value,schedule};
     }
     close();
     if(onSave){onSave(patch);return;}
@@ -2012,7 +2013,9 @@ const deleteRule = (r) => ruleCall(r, 'delete', () => cy.todoRuleDelete(r.id), t
 
 function newTodoDateTag() {
   const date = newTodoDate();
-  const tag = dateTag({ scheduledDate: date, schedule:addSchedule }, localDay());
+  // 반복이면 첫 회차가 쉬는 날이라 옮겨졌는지(마우스를 올리면 원래 날짜)
+  const first = addSchedule?.mode === 'repeat' ? firstRepeat(addSchedule, raw?.workCalendar, localDay()) : null;
+  const tag = dateTag({ scheduledDate: date, schedule:addSchedule, ...(first && first.date === date && first.ruleDate !== date ? { repeatOn: first.ruleDate } : {}) }, localDay());
   const tone = date ? tag.tone : 'none';
   const open = () => {
     if (!button.isConnected || document.querySelector('dialog.todo-date-dialog[open]')) return;

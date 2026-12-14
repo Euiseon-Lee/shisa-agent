@@ -76,7 +76,7 @@ export function groupTodos(todos) {
       priority: p, ...(Number.isFinite(t.scheduleSort)?{scheduleSort:t.scheduleSort}:{}),
 
       ...(t.schedule ? {schedule:t.schedule} : {}), ...(t.seriesId ? {seriesId:t.seriesId} : {}),
-      ...(str(t.scheduledDate) ? { scheduledDate: t.scheduledDate } : {}),
+      ...(str(t.scheduledDate) ? { scheduledDate: t.scheduledDate } : {}), ...(str(t.repeatOn) ? { repeatOn: t.repeatOn } : {}), // 쉬는 날이라 옮긴 반복 회차의 원래 날짜
       ...(t.reminder ? {reminder:t.reminder} : {}),
       ...(t.eventDate ? {eventDate:t.eventDate, responseDueDate:t.responseDueDate, recommendedDate:t.recommendedDate, dateKind:t.dateKind} : {}),
       ...(t.appliedRule && str(t.appliedRule.text) ? { appliedRule: { id: str(t.appliedRule.id), text: t.appliedRule.text } } : {}), // 적용된 할 일 규칙
@@ -298,7 +298,7 @@ export function shapeDashboard(raw, now = Date.now()) {
   const openIds = new Set(todayOpen.map((t) => t.id));
   const todayDone = arr(today?.items)
     .filter((it) => it && typeof it === 'object' && str(it.id) && str(it.title) && it.done === true && !openIds.has(it.id))
-    .map((it) => ({ id: it.id, title: it.title, source: str(it.source), ...(it.sourceTool ? {sourceTool:it.sourceTool} : {}), ...(it.mailPurpose ? {mailPurpose:it.mailPurpose} : {}), priority: [1, 2, 3, 4].includes(it.priority) ? it.priority : 1, auto: false, doneRel: '', scheduledDate:it.scheduledDate, schedule:it.schedule, seriesId:it.seriesId, ...(it.eventDate ? {eventDate:it.eventDate,responseDueDate:it.responseDueDate,recommendedDate:it.recommendedDate,dateKind:it.dateKind} : {}) }));
+    .map((it) => ({ id: it.id, title: it.title, source: str(it.source), ...(it.sourceTool ? {sourceTool:it.sourceTool} : {}), ...(it.mailPurpose ? {mailPurpose:it.mailPurpose} : {}), priority: [1, 2, 3, 4].includes(it.priority) ? it.priority : 1, auto: false, doneRel: '', scheduledDate:it.scheduledDate, ...(it.repeatOn ? {repeatOn:it.repeatOn} : {}), schedule:it.schedule, seriesId:it.seriesId, ...(it.eventDate ? {eventDate:it.eventDate,responseDueDate:it.responseDueDate,recommendedDate:it.recommendedDate,dateKind:it.dateKind} : {}) }));
   const todayItems = [
     ...todayOpen.map((t) => ({ id: t.id, title: t.title, done: false, priority: t.priority })),
     ...todayDone.map((t) => ({ id: t.id, title: t.title, done: true, priority: t.priority })),

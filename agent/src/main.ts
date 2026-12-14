@@ -106,6 +106,9 @@ console.log(`[brain] ${cfg.brain.provider}`);
 // 읽기 전용 GitHub 도구: 설정이 안 정했으면 gh 로그인 여부로(비동기 — 시작을 막지 않는다)
 if (cfg.github?.enabled === undefined) probeGh({ bin: cfg.github?.bin }).then((ok) => console.log(`[cy-agent] GitHub(gh) 읽기 도구 ${ok ? "켬" : "끔 — gh auth status 실패"}`));
 const store = new Store(cfg.dbPath);
+// 반복 할 일이 쉬는 날(근무 요일 아님, 공휴일, 설정한 쉬는 날)에 걸리면 앞 근무일로 당긴다. 설정을 바꾸면 다음 조회부터 바로
+const workCalendar = () => { const wh = workHoursOf(cfg as unknown as Record<string, unknown>); return { workDays: wh.workDays, offDays: wh.offDays ?? [] }; };
+store.workCalendar = workCalendar;
 runs.attach(store.db); // 작업 세션 기록(세션 창)을 cy.db 에
 bus.activity.bindRuns(runs); // 돌고 있는 run(대화 제외) → 캐릭터 "공부 중"
 // 집중하기(포커스 타이머): 기록은 cy.db, 바뀌면 SSE focus · 그만하면 「N분 집중했어요」 말풍선. AI 없이도 돈다
@@ -322,6 +325,8 @@ await bus.listen(cfg.port, {
   refresh: () => refreshAll(),
   dashboard: async () => ({
     ...(await agent.dashboard()),
+    // 예정일 선택 창이 반복 첫 회차를 데몬과 같게 보이도록: 근무 요일과 앞으로의 쉬는 날(공휴일 + 설정한 쉬는 날)
+    workCalendar: (() => { const c = workCalendar(), today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10); return { workDays: c.workDays, offDates: [...new Set([...Object.keys(KR_HOLIDAYS), ...c.offDays])].filter((d) => d >= today).sort() }; })(),
     meetings: calendar.enabled ? calendar.upcoming().map(({ webLink: _w, ...m }) => m) : [],
     connectors: withMailSync(withCalendarSync(withMcpBrain(cfg, connectorStatus(conns)), calendar.state()), mailSync.state()) // MCP 연결은 Claude Code 뇌일 때만 읽는다. 캘린더는 실제로 가져왔는지도
       // ICS 캘린더는 캘린더마다 줄(색·켜짐·결과): 개요 연결 카드가 그 자리에서 켜고 끈다

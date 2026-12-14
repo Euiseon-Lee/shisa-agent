@@ -4,7 +4,7 @@ import { reorderScheduleLocal } from './schedule-groups.js';
 import { isSafeLink } from './bubbles.js';
 import { reorderLocal } from './todo-rows.js';
 import { language, t as tr } from './i18n.js';
-import { monthlyRuleText } from './recurring-todos.js';
+import { monthlyRuleText, needsLastDayNote } from './recurring-todos.js';
 
 
 // 화면에 보이는 우선순위 이름(데이터는 1~4 그대로 — 모델 프롬프트는 P1~P4 로 쓴다)
@@ -164,13 +164,15 @@ export function dateTooltip(t, day = localDay()) {
     const s=t.schedule,days=[1,2,3,4,5,6,0].filter(d=>s.days?.includes(d));
     const names=days.map(d=>new Intl.DateTimeFormat(language()==='ja'?'ja-JP':'ko-KR',{weekday:'long',timeZone:'UTC'}).format(new Date(Date.UTC(2026,10,22+d)))).join(', ');
     const key=days.length===7?'repeat_daily':days.join(',')==='1,2,3,4,5'?'repeat_weekdays':days.join(',')==='6,0'?'repeat_weekends':null;
-    lines.push(tr('panel.repeat_rule',{rule:s.frequency==='monthly'?monthlyRuleText(s):key?tr('panel.'+key):days.length?tr('panel.repeat_weekly',{days:names}):tr('panel.date_repeat')}));
-    // 「없는 달은 말일」 안내는 날짜 기준이고 29~31일일 때만(요일 기준·28일 이하는 모든 달에 있다)
-    if(s.frequency==='monthly'&&s.monthWeek===undefined&&s.monthDay>28)lines.push(tr('panel.repeat_monthly_short'));
+    lines.push(tr('panel.repeat_rule',{rule:s.frequency==='monthly'||s.frequency==='yearly'?monthlyRuleText(s):key?tr('panel.'+key):days.length?tr('panel.repeat_weekly',{days:names}):tr('panel.date_repeat')}));
+    // 「없는 달(해)은 말일」 안내는 날짜 기준이고 고른 날이 없는 달이 있을 때만
+    if(needsLastDayNote(s))lines.push(tr(s.frequency==='yearly'?'panel.repeat_yearly_short':'panel.repeat_monthly_short'));
     if(s.start)lines.push(tr('panel.repeat_start',{date:format(s.start)}));
     lines.push(s.end && s.end!=='9999-12-31'?tr('panel.repeat_end',{date:format(s.end)}):tr('panel.repeat_no_end'));
     const next=t.nextDate===undefined?(t.scheduledDate>=day?t.scheduledDate:null):t.nextDate;
     lines.push(next?tr('panel.repeat_next',{date:format(next)}):tr('panel.repeat_no_next'));
+    // 쉬는 날(공휴일, 설정한 쉬는 날)이라 옮긴 회차: 원래 날짜
+    if(t.repeatOn&&t.scheduledDate)lines.push(tr(t.repeatOn>t.scheduledDate?'panel.repeat_moved_earlier':'panel.repeat_moved_later',{date:format(t.repeatOn)}));
   }
   if(elapsed>0 && t.status!=='done' && !t.done)lines.push(repeating?`${tr('panel.repeat_due',{date})} D+${elapsed}`:`D+${elapsed}`);
   if(t.eventDate)lines.push(tr('panel.date_event',{date:format(t.eventDate)}));

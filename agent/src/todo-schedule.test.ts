@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Store,kstDay} from './store.ts';
-import {addScheduleDays,parseSchedule,scheduleMatchesDay,type TodoSchedule} from './todo-schedule.ts';
+import {addScheduleDays,parseSchedule,scheduleMatchesDay,repeatWorkDay,type TodoSchedule} from './todo-schedule.ts';
+import {isWorkDay} from './work-hours.ts';
 import {parseNew,parsePatch} from './todos.ts';
 import {mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -177,5 +178,85 @@ test('editing a series between weekly, monthly-by-weekday and monthly-by-date ke
  assert.equal(s.getTodo(feb.id)?.schedule?.frequency,undefined,'매주로 돌아가면 매월 값이 남지 않는다');
  assert.equal(s.getTodo(feb.id)?.schedule?.monthDay,undefined);
  noDup();
+ s.db.close();
+});
+
+// 쉬는 날이면 앞 근무일로: 공휴일(KR_HOLIDAYS), 설정한 쉬는 날, 근무 요일이 아닌 날
+const WC={workDays:[1,2,3,4,5],offDays:['2027-01-15']};
+const isWork=(d:string)=>isWorkDay(WC,d);
+test('repeatWorkDay: holidays and off days move to the previous work day, picked weekend weekdays stay',()=>{
+ const s=(rule:Partial<TodoSchedule>,start='2026-12-01'):TodoSchedule=>({mode:'repeat',start,end:'2028-12-31',...rule} as TodoSchedule);
+ assert.equal(repeatWorkDay(s({frequency:'monthly',monthWeek:4,monthWeekday:5}),'2026-12-25',isWork,WC.workDays,'2026-12-14'),'2026-12-24','성탄절(금) → 목');
+ assert.equal(repeatWorkDay(s({frequency:'monthly',monthDay:15}),'2027-01-15',isWork,WC.workDays,'2026-12-14'),'2027-01-14','설정한 쉬는 날 → 전날');
+ assert.equal(repeatWorkDay(s({frequency:'monthly',monthDay:16}),'2027-01-16',isWork,WC.workDays,'2026-12-14'),'2027-01-14','날짜 기준 토요일 → 금요일인데 쉬는 날이라 목요일');
+ assert.equal(repeatWorkDay(s({frequency:'monthly',monthDay:1}),'2027-01-01',isWork,WC.workDays,'2026-12-14'),'2026-12-31','신정 → 전달 마지막 근무일');
+ assert.equal(repeatWorkDay(s({frequency:'monthly',monthWeek:2,monthWeekday:2}),'2027-02-09',isWork,WC.workDays,'2026-12-14'),'2027-02-05','설날 연휴(토~화) → 그 앞 금요일');
+ assert.equal(repeatWorkDay(s({days:[6]}),'2027-01-02',isWork,WC.workDays,'2026-12-14'),'2027-01-02','매주 토요일은 일부러 고른 요일이라 그대로');
+ assert.equal(repeatWorkDay(s({frequency:'monthly',monthWeek:-1,monthWeekday:0}),'2026-12-27',isWork,WC.workDays,'2026-12-14'),'2026-12-27','마지막 주 일요일도 그대로');
+ assert.equal(repeatWorkDay(s({days:[3]}),'2026-12-16',isWork,WC.workDays,'2026-12-14'),'2026-12-16','일하는 날은 그대로');
+ assert.equal(repeatWorkDay(s({frequency:'monthly',monthDay:25},'2026-12-25'),'2026-12-25',isWork,WC.workDays,'2026-12-14'),'2026-12-28','시작일 앞으로는 못 당기니 다음 근무일');
+});
+test('repeats on days off: created on the previous work day, duplicates skipped, re-aligned when days off change',ctx=>{
+ ctx.mock.timers.enable({apis:['Date'],now:new Date('2026-12-14T03:00:00Z')});
+ const s=new Store(':memory:');
+ const off:string[]=[];
+ s.workCalendar=()=>({workDays:[1,2,3,4,5],offDays:off});
+ // 매월 넷째 주 금요일: 12/25 성탄절 → 12/24
+ const monthly=s.addTodo({title:'월간 보고',schedule:byWeekday(4,5,'2026-12-14','2027-12-31')});
+ assert.equal(monthly.scheduledDate,'2026-12-24');
+ assert.equal(s.getTodo(monthly.id)?.repeatOn,'2026-12-25');
+ // 평일 반복: 12/25 는 12/24 와 겹치니 만들지 않는다
+ s.addTodo({title:'평일 점검',schedule:{mode:'repeat',start:'2026-12-21',end:'2027-01-31',days:[1,2,3,4,5]}});
+ const weekday=()=>s.openTodos().filter(t=>t.title==='평일 점검').map(t=>t.scheduledDate).sort();
+ assert.deepEqual(weekday().slice(0,5),['2026-12-21','2026-12-22','2026-12-23','2026-12-24','2026-12-28']);
+ // 나중에 12/23 을 쉬는 날로 설정: 평일 반복의 12/23 은 12/22 와 겹치니 지우고, 다른 회차는 그대로
+ off.push('2026-12-23');
+ s.materializeRepeats();
+ assert.deepEqual(weekday().slice(0,4),['2026-12-21','2026-12-22','2026-12-24','2026-12-28']);
+ // 12/24 를 쉬는 날로: 월간 보고(원래 12/25)는 12/22 로 다시 옮겨진다
+ off.push('2026-12-24');
+ s.materializeRepeats();
+ assert.equal(s.getTodo(monthly.id)?.scheduledDate,'2026-12-22');
+ // 쉬는 날을 빼면 원래 규칙대로 돌아온다(원래 날 12/25 는 여전히 공휴일이라 12/24)
+ off.length=0;
+ s.materializeRepeats();
+ assert.equal(s.getTodo(monthly.id)?.scheduledDate,'2026-12-24');
+ // 직접 날짜를 고친 회차는 다시 옮기지 않는다
+ s.editTodo(monthly.id,{priority:1});
+ off.push('2026-12-24');
+ s.materializeRepeats();
+ assert.equal(s.getTodo(monthly.id)?.scheduledDate,'2026-12-24','손댄 회차는 그대로');
+ s.db.close();
+});
+
+// 매년 반복: 달 + 날짜 기준 또는 요일 기준. 2월 29일은 없는 해에 2월 28일. 다음 회차가 늘 있도록 1년 앞까지
+const yearly=(rule:Partial<TodoSchedule>,start='2026-12-14',end='2030-12-31'):TodoSchedule=>({mode:'repeat',frequency:'yearly',start,end,...rule} as TodoSchedule);
+test('yearly: validates month and basis, matches the month only',()=>{
+ assert.deepEqual(parseSchedule(yearly({yearMonth:3,monthDay:15})),yearly({yearMonth:3,monthDay:15}));
+ assert.deepEqual(parseSchedule(yearly({yearMonth:5,monthWeek:2,monthWeekday:0})),yearly({yearMonth:5,monthWeek:2,monthWeekday:0}));
+ for(const bad of [{yearMonth:0,monthDay:1},{yearMonth:13,monthDay:1},{monthDay:1},{yearMonth:3},{yearMonth:3,monthDay:1,monthWeek:1,monthWeekday:1}])
+  assert.equal(parsePatch({schedule:yearly(bad)}).ok,false,JSON.stringify(bad));
+ const mar15=yearly({yearMonth:3,monthDay:15});
+ assert.equal(scheduleMatchesDay(mar15,'2027-03-15'),true);
+ assert.equal(scheduleMatchesDay(mar15,'2027-04-15'),false,'다른 달은 아니다');
+ const feb29=yearly({yearMonth:2,monthDay:29});
+ assert.equal(scheduleMatchesDay(feb29,'2027-02-28'),true,'윤년이 아니면 2/28');
+ assert.equal(scheduleMatchesDay(feb29,'2028-02-29'),true);
+ assert.equal(scheduleMatchesDay(feb29,'2028-02-28'),false);
+ const mothers=yearly({yearMonth:5,monthWeek:2,monthWeekday:0}); // 5월 둘째 주 일요일
+ assert.equal(scheduleMatchesDay(mothers,'2027-05-09'),true);
+ assert.equal(scheduleMatchesDay(mothers,'2027-06-13'),false);
+});
+test('yearly: next year occurrence is created ahead, holidays move to the previous work day',ctx=>{
+ ctx.mock.timers.enable({apis:['Date'],now:new Date('2026-12-14T03:00:00Z')});
+ const s=new Store(':memory:');
+ s.workCalendar=()=>({workDays:[1,2,3,4,5],offDays:[]});
+ // 매년 3월 1일(삼일절): 2027-03-01 은 월요일 공휴일 → 2/26(금)
+ const t=s.addTodo({title:'연간 점검',schedule:yearly({yearMonth:3,monthDay:1})});
+ assert.equal(t.scheduledDate,'2027-02-26');
+ assert.equal(s.getTodo(t.id)?.repeatOn,'2027-03-01');
+ // 이번 회차 날이 되면 내년 회차(2028-03-01 수)도 이미 있다
+ ctx.mock.timers.setTime(new Date('2027-02-26T03:00:00Z').getTime());s.materializeRepeats();
+ assert.deepEqual(s.openTodos().filter(x=>x.title==='연간 점검').map(x=>x.scheduledDate).sort(),['2027-02-26','2028-03-01']);
  s.db.close();
 });
