@@ -17,11 +17,11 @@ test('start/end use configured work hours and include only relevant open occurre
  store.addTodo({title:'내일 업무',scheduledDate:'2026-11-27'});
  store.addTodo({title:'다음 주',scheduledDate:'2026-12-01'});
  store.addTodo({title:'일정 미정'});
- const first=service.tick(config);assert.equal(first.length,1);assert.match(first[0].text,/업무 시작 · 할 일 2개/);assert.doesNotMatch(first[0].detail,/내일 업무|다음 주|일정 미정/);
+ const first=service.tick(config);assert.equal(first.length,1);assert.match(first[0].text,/업무 시작 시 할 일 2개/);assert.doesNotMatch(first[0].detail,/내일 업무|다음 주|일정 미정/);
  assert.equal(new TaskReminders(store).tick(config).length,0,'restart does not replay morning');
  store.editTodo(today.id,{status:'done'});
  clock('2026-11-26T16:29:00+09:00');assert.equal(service.tick(config).length,0);
- clock('2026-11-26T16:30:00+09:00');const end=service.tick(config);assert.equal(end.length,1);assert.match(end[0].text,/퇴근 전 · 할 일 2개/);assert.doesNotMatch(end[0].detail,/오늘 업무/);
+ clock('2026-11-26T16:30:00+09:00');const end=service.tick(config);assert.equal(end.length,1);assert.match(end[0].text,/퇴근 전 확인할 일 2개/);assert.doesNotMatch(end[0].detail,/오늘 업무/);
  assert.equal(service.tick(config).length,0);
 });
 test('outside work hours and nonworking days do not emit summaries; preview is non-consuming',ctx=>{
@@ -100,4 +100,47 @@ test('summaries preserve holiday exclusion while explicit item alarms and config
  assert.equal(notices.length,1);assert.equal(notices[0].open.id,task.id);
  clock('2026-12-26T08:00:00+09:00');
  assert.equal(service.tick({...config,workDays:[6]}).length,1);
+});
+
+test('마감 알림: 영업일 기준 3영업일 전, 전 영업일, 당일. 쉬는 날 마감은 당긴 날 기준. 끄면 안 온다',ctx=>{
+ const {store,service,clock}=setup(ctx);
+ const quiet={...config,todayReminder:{...DEFAULT_TODAY_REMINDER,workStart:false,workEnd:false}};
+ const mk=(title:string,end:string)=>{const t=store.addTodo({title,schedule:{mode:'range',start:'2026-12-14',end},scheduledDate:'2026-12-14'});
+  store.db.prepare('UPDATE todos SET date_hint=? WHERE id=?').run(JSON.stringify({kind:'by',role:'owner',sure:true,deadline:true}),t.id);return t;};
+ mk('월요일 마감','2026-12-21');
+ mk('일요일 마감','2026-12-27'); // 12/25 성탄절 → 기준 12/24(목), 전 영업일 12/23, 3영업일 전 12/21
+ store.addTodo({title:'마감 아님',schedule:{mode:'range',start:'2026-12-14',end:'2026-12-21'},scheduledDate:'2026-12-14'});
+ const on=(day:string)=>{clock(`${day}T09:00:00+09:00`);return service.tick(quiet).map(n=>n.text+'\n'+n.detail).join('\n');};
+ assert.match(on('2026-12-16'),/마감 3영업일 전 〈월요일 마감〉/);
+ assert.equal(on('2026-12-17'),'');
+ assert.match(on('2026-12-18'),/다음 영업일 마감 〈월요일 마감〉/);
+ const mon=on('2026-12-21');
+ assert.match(mon,/마감 알림 2개/);
+ assert.match(mon,/오늘 마감\] 월요일 마감/);
+ assert.match(mon,/마감 3영업일 전\] 일요일 마감/);
+ assert.doesNotMatch(mon,/마감 아님/);
+ assert.equal(service.tick(quiet).length,0,'하루 한 번');
+ assert.match(on('2026-12-23'),/다음 영업일 마감 〈일요일 마감〉/);
+ assert.match(on('2026-12-24'),/마감 전 마지막 영업일 〈일요일 마감〉/);
+ // 끄기: 전 영업일만 끔
+ const t=mk('끈 알림','2026-12-31');
+ const off={...quiet,todayReminder:{...quiet.todayReminder,deadline1:false}};
+ clock('2026-12-30T09:00:00+09:00');assert.doesNotMatch(service.tick(off).map(n=>n.text).join(),/끈 알림/);
+ clock('2026-12-31T08:30:00+09:00');assert.match(service.tick(off).map(n=>n.text).join(),/오늘 마감 〈끈 알림〉/);
+ assert.ok(t.id);
+ assert.deepEqual([todayReminderOf({}).deadline3,todayReminderOf({deadline1:false}).deadline1],[true,false]);
+});
+
+test('마감 알림: 업무 시작 요약과 같은 때면 한 말풍선으로',ctx=>{
+ const {store,service,clock}=setup(ctx);
+ clock('2026-12-16T08:00:00+09:00');
+ store.addTodo({title:'오늘 업무',scheduledDate:'2026-12-16'});
+ const t=store.addTodo({title:'월요일 마감',schedule:{mode:'range',start:'2026-12-14',end:'2026-12-21'},scheduledDate:'2026-12-14'});
+ store.db.prepare('UPDATE todos SET date_hint=? WHERE id=?').run(JSON.stringify({kind:'by',role:'owner',sure:true,deadline:true}),t.id);
+ const out=service.tick(config);
+ assert.equal(out.length,1);
+ assert.match(out[0].text,/업무 시작 시 할 일 \d+개, 마감 1개/);
+ assert.match(out[0].detail,/\[마감\] 월요일 마감/);
+ assert.equal(out[0].detail.match(/월요일 마감/g)?.length,1,'목록에 한 번만');
+ assert.doesNotMatch(out[0].detail,/3영업일/);
 });

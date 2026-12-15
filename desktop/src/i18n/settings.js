@@ -4,6 +4,7 @@ export default {
   ko: {
     rem_start:'업무 시작', rem_end:'퇴근 10분 전', rem_midday:'중간 알림 사용 (선택)',
     rem_work_hint:'근무 시간과 요일 설정을 따라요. 업무 시작에는 미완료와 오늘 할 일을, 퇴근 전에는 남은 일과 내일 할 일을 안내해요.',
+    rem_deadline:'마감 알림', rem_deadline3:'3영업일 전', rem_deadline1:'전 영업일', rem_deadline0:'마감일 당일', rem_deadline_hint:'그때까지 끝낼 일은 마감일을 기준으로 영업일에 출근 시각부터 알려요. 마감일이 쉬는 날이면 그 앞 영업일을 기준으로 세요.',
     rem_item_hint:'항목별 알림은 할 일의 ⋯ → 알림 설정에서 전날 또는 당일과 시각을 골라 켤 수 있어요. 반복 업무는 이후 회차에도 적용돼요. 알림을 모두 끄면 항목별 알림도 멈춰요.',
     rem_preview_start:'시작 알림 미리보기',rem_preview_end:'퇴근 전 알림 미리보기',rem_preview_sent:'캐릭터 창에 미리보기 알림을 보냈어요.',rem_preview_fail:'미리보기 알림을 보내지 못했어요.',rem_items_only:'개별 설정한 항목의 알림만 사용합니다.',
     title: '설정',
@@ -441,6 +442,7 @@ export default {
   ja: {
     rem_start:'業務開始', rem_end:'退勤10分前', rem_midday:'業務中の通知を使う（任意）',
     rem_work_hint:'勤務時間・曜日の設定に従います。開始時は未完了・今日、退勤前は残りのタスク・明日を案内します。',
+    rem_deadline:'締め切り通知', rem_deadline3:'3営業日前', rem_deadline1:'前営業日', rem_deadline0:'締め切り当日', rem_deadline_hint:'その日までに終えるタスクは締め切り日を基準に、営業日の始業時刻から通知します。締め切り日が休みならその前の営業日を基準にします。',
     rem_item_hint:'項目別通知はタスクの⋯ → 通知設定で前日・当日と時刻を選びます。繰り返しは以降の回にも適用します。通知をすべてオフにすると項目別通知も停止します。',
     rem_preview_start:'開始通知のプレビュー',rem_preview_end:'退勤前通知のプレビュー',rem_preview_sent:'キャラクター画面にプレビューを送りました。',rem_preview_fail:'プレビューを送れませんでした。',rem_items_only:'個別に設定した項目の通知のみ使います。',
     title: '設定',

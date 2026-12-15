@@ -364,3 +364,8 @@ details summary { cursor: pointer; color: var(--muted); font-size: 12px; margin:
 #app > .card[hidden], #app > .card [hidden] { display: none; }
 #cal-on > .gl-add { margin-top: 0; }
 .sidebar-order-list { margin-top: 0; }
+
+/* 마감 알림(그때까지 끝낼 일): 소제목과 켜기/끄기 세 개 */
+.rem-sub { margin: 6px 0 0; font-weight: 600; font-size: 13px; }
+#rem-auto > .rem-sub, #rem-auto > .rem-deadline { flex: 1 0 100%; }
+.rem-deadline { display: flex; flex-wrap: wrap; gap: 8px 16px; }

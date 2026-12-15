@@ -1,6 +1,6 @@
 import type {Store,Todo} from './store.ts';
 import {todayReminderOf, type TodayReminder} from './daily-plan.ts';
-import {workHoursOf,minutesOf,isWorkDay,LEAVE_BEFORE_MIN} from './work-hours.ts';
+import {workHoursOf,minutesOf,isWorkDay,deadlineAlertDays,LEAVE_BEFORE_MIN} from './work-hours.ts';
 import {localDate} from './calendar.ts';
 import {addScheduleDays,scheduledViewDate} from './todo-schedule.ts';
 import {todoListMd, type TodoLike, type TodoDateTone} from './reactions.ts';
@@ -38,13 +38,15 @@ export class TaskReminders {
  }
  private summary(kind:TaskReminderKind,day:string,tasks:Todo[],preview=false):TaskNotice|null {
   const ja=language()==='ja';
-  const labels=ja?{start:'業務開始',end:'退勤前',midday:'業務中'}:{start:'업무 시작',end:'퇴근 전',midday:'업무 중간'};
+  // 「업무 시작 시 할 일 3개」「퇴근 전 확인할 일 2개」(퇴근 전에는 내일 할 일도 들어가서 「확인할 일」)
+  const when=ja?{start:'業務開始時',end:'退勤前',midday:'業務中'}:{start:'업무 시작 시',end:'퇴근 전',midday:'업무 중'};
+  const noun=ja?{start:'タスク',end:'確認するタスク',midday:'タスク'}:{start:'할 일',end:'확인할 일',midday:'할 일'};
   const tomorrow=addScheduleDays(day,1);
   const items=tasks.filter(t=>t.scheduledDate! <= (kind==='end'?tomorrow:day));
   const count=items.length;
   if(!count&&!preview)return null;
   return {id:`task-summary:${kind}:${day}${preview?':preview':''}`,kind:'todo',ttlMs:60e3,open:{section:'todos'},
-   text:(preview?(ja?'[プレビュー] ':'[미리보기] '):'')+labels[kind]+' · '+(count?(ja?`タスク ${count}件`:`할 일 ${count}개`):(ja?'予定はありません。':'예정된 할 일이 없어요.')),
+   text:(preview?(ja?'[プレビュー] ':'[미리보기] '):'')+(count?(ja?`${when[kind]}の${noun[kind]} ${count}件`:`${when[kind]} ${noun[kind]} ${count}개`):(ja?`${when[kind]}の予定はありません。`:`${when[kind]} 예정된 할 일이 없어요.`)),
    detail:this.details(items,t=>t.scheduledDate!<day?'red':t.scheduledDate===day?'purple':'blue') || (ja?'予定のあるタスクを表示します。':'예정일이 있는 할 일을 표시합니다.')};
  }
  private details(tasks:Todo[],tone?:TodoDateTone | ((item:TodoLike)=>TodoDateTone)) {
@@ -76,6 +78,36 @@ export class TaskReminders {
     if(claimed&&!out.length) {const notice=this.summary('midday',day,tasks);if(notice)out.push({...notice,id:notice.id+':'+slots.join(',')});}
    }
   }
+  // 마감 알림(그때까지 끝낼 일, dateHint.deadline): 영업일 기준 3영업일 전, 전 영업일, 당일. 그날 근무 시간 안 첫 확인 때 한 번
+  if(isWorkDay(wh,day) && minute>=start && minute<end) {
+   const ja=language()==='ja',due:{t:Todo;label:string}[]=[];
+   for(const t of this.store.openTodos()) {
+    if(!t.dateHint?.deadline)continue;
+    const deadline=t.schedule?.mode==='range'?t.schedule.end:t.scheduledDate;
+    if(!deadline||deadline<day)continue;
+    const at=deadlineAlertDays(wh,deadline);
+    if(!at)continue;
+    const tier=at.anchor===day&&cfg.deadline0?0:at.before1===day&&cfg.deadline1?1:at.before3===day&&cfg.deadline3?3:null;
+    if(tier===null||!this.claim(`deadline:${t.id}:${deadline}:${tier}`,day))continue;
+    const label=tier===3?(ja?'締め切り3営業日前':'마감 3영업일 전'):tier===1?(ja?'次の営業日が締め切り':'다음 영업일 마감'):at.anchor===deadline?(ja?'今日が締め切り':'오늘 마감'):(ja?'締め切り前の最終営業日':'마감 전 마지막 영업일');
+    due.push({t,label});
+   }
+   // 같은 확인에서 업무 시작 요약이 나가면 그 말풍선에 붙인다(출근 시각에 말풍선 두 개가 뜨지 않게).
+   // 목록은 하나로: 요약에 이미 있는 할 일은 제목 앞에 [마감]만 붙이고, 없는 마감 할 일만 뒤에 더한다
+   const start=out.find(n=>n.id.startsWith('task-summary:start:'));
+   if(due.length && start) {
+    start.text+=ja?`、締め切り ${due.length}件`:`, 마감 ${due.length}개`;
+    const mark=ja?'[締め切り] ':'[마감] ',ids=new Set(due.map(x=>x.t.id));
+    const listed=tasks.filter(t=>t.scheduledDate!<=day);
+    const rows=[...listed,...due.map(x=>x.t).filter(t=>!listed.some(l=>l.id===t.id))].map(t=>ids.has(t.id)?{...t,title:mark+t.title}:t);
+    start.detail=this.details(rows,t=>t.scheduledDate!<day?'red':t.scheduledDate===day?'purple':'blue');
+   } else if(due.length) {
+    const one=due.length===1;
+    out.push({id:`task-deadline:${day}:${due.map(x=>x.t.id).join(',')}`,kind:'todo',ttlMs:60e3,open:{section:'todos',...(one?{id:due[0].t.id}:{})},
+     text:one?`${due[0].label} 〈${due[0].t.title}〉`:(ja?`締め切り通知 ${due.length}件`:`마감 알림 ${due.length}개`),
+     detail:this.details(due.map(x=>({...x.t,title:`[${x.label}] ${x.t.title}`})))});
+   }
+  }
   for(const t of tasks) {
    if(!t.reminder)continue;
    const base=reminderBase(t,day);
@@ -85,7 +117,7 @@ export class TaskReminders {
    if(!this.claim(`item:${t.id}:${base}:${t.reminder.daysBefore}:${t.reminder.time}`,day))continue;
    const ja=language()==='ja';
    out.push({id:`task-item:${t.id}:${base}:${t.reminder.daysBefore}:${t.reminder.time}`,kind:'todo',ttlMs:60e3,open:{section:'todos',id:t.id},
-    text:(t.dateKind==='recommended'?(ja?'推奨対応日':'권장 처리일'):(t.reminder.daysBefore?(ja?'明日の予定':'내일 예정'):(ja?'今日の予定':'오늘 예정')))+' · '+t.title,detail:this.details([t])});
+    text:(t.dateKind==='recommended'?(ja?'推奨対応日':'권장 처리일'):(t.reminder.daysBefore?(ja?'明日の予定':'내일 예정'):(ja?'今日の予定':'오늘 예정')))+` 〈${t.title}〉`,detail:this.details([t])});
   }
   this.store.db.prepare('DELETE FROM task_reminder_claims WHERE day < ?').run(addScheduleDays(day,-90));
   return out;

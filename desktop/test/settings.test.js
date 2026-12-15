@@ -178,8 +178,8 @@ test('설정 창: 문구 칸 · 저장은 그 문구 하나만 PUT', async () =>
 });
 
 test('오늘 할 일 알림: 저장 본문 거르기 · 시각 읽기 · 한 줄 요약, 설정 창에 칸이 있다', () => {
-  assert.deepEqual(sanitizeSettingsPatch({ todayReminder: { mode: 'auto', everyHours: 2, times: ['15:00', '09:30', '15:00'] } }), { todayReminder: { mode: 'auto', everyHours: 2, times: ['09:30', '15:00'], workStart:true,workEnd:true,midday:true } });
-  assert.deepEqual(sanitizeSettingsPatch({ todayReminder: { mode: 'off' } }), { todayReminder: { mode: 'off', everyHours: 0, times: [], workStart:true,workEnd:true,midday:false } });
+  assert.deepEqual(sanitizeSettingsPatch({ todayReminder: { mode: 'auto', everyHours: 2, times: ['15:00', '09:30', '15:00'] } }), { todayReminder: { mode: 'auto', everyHours: 2, times: ['09:30', '15:00'], workStart:true,workEnd:true,deadline3:true,deadline1:true,deadline0:true,midday:true } });
+  assert.deepEqual(sanitizeSettingsPatch({ todayReminder: { mode: 'off' } }), { todayReminder: { mode: 'off', everyHours: 0, times: [], workStart:true,workEnd:true,deadline3:true,deadline1:true,deadline0:true,midday:false } });
   assert.equal(sanitizeSettingsPatch({ todayReminder: { mode: 'loud' } }), null);
   assert.equal(sanitizeSettingsPatch({ todayReminder: { times: ['9시'] } }), null);
   assert.equal(sanitizeSettingsPatch({ todayReminder: { everyHours: -1 } }), null);

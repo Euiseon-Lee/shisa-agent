@@ -83,6 +83,16 @@ export function inWindow(kind: WorkAlert, wh: Pick<WorkHours, "workStart" | "lun
   if (kind === "lunch") { const l = minutesOf(wh.lunchTime); return m >= l && m < l + LUNCH_SPAN_MIN; }
   return m >= Math.max(0, end - LEAVE_BEFORE_MIN) && m < end;
 }
+// 마감 알림 날짜(영업일 기준, docs/design/mail-todo-dates.md 6.1): 마감일이 쉬는 날이면 앞 영업일을 알림 기준일로 정하고
+// 그 날(당일), 그 앞 영업일(전 영업일), 3영업일 앞(3영업일 전)을 준다. 영업일을 못 찾으면(근무 요일이 없는 설정 등) null
+export function deadlineAlertDays(wh: Pick<WorkHours, "workDays"> & Partial<Pick<WorkHours, "offDays">>, deadline: string): { anchor: string; before1: string; before3: string } | null {
+  const shift = (ymd: string, n: number) => { const [y, m, d] = ymd.split("-").map(Number); const x = new Date(Date.UTC(y, m - 1, d + n)); return x.toISOString().slice(0, 10); };
+  const back = (from: string, n: number): string | null => { let d = from; for (let left = n, guard = 0; left > 0; guard++) { if (guard > 400) return null; d = shift(d, -1); if (isWorkDay(wh, d)) left--; } return d; };
+  let anchor = deadline;
+  for (let guard = 0; !isWorkDay(wh, anchor); guard++) { if (guard > 60) return null; anchor = shift(anchor, -1); }
+  const before1 = back(anchor, 1), before3 = back(anchor, 3);
+  return before1 && before3 ? { anchor, before1, before3 } : null;
+}
 // 일하는 날인가: 근무 요일이고, 공휴일·쉬는 날이 아님. day 는 Date 또는 로컬 "YYYY-MM-DD"
 export function isWorkDay(wh: Pick<WorkHours, "workDays"> & Partial<Pick<WorkHours, "offDays">>, day: Date | string): boolean {
   const ymd = typeof day === "string" ? day : localDay(day);

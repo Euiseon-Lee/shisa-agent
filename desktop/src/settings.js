@@ -389,20 +389,20 @@ export function calendarAlertSummary(c) {
 }
 
 // ---- 오늘 할 일 알림(GET /settings todayReminder) ----
-export const REMINDER_DEFAULT = { mode: 'auto', everyHours: 0, times: [], workStart:true, workEnd:true, midday:false };
+export const REMINDER_DEFAULT = { mode: 'auto', everyHours: 0, times: [], workStart:true, workEnd:true, midday:false, deadline3:true, deadline1:true, deadline0:true };
 export const REMINDER_HOURS = [0, 1, 2, 3, 4]; // 고를 수 있는 'N시간마다'(0 = 안 함)
 const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
 export function cleanReminder(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
-  if (Object.keys(v).some((k) => !['mode', 'everyHours', 'times', 'workStart', 'workEnd', 'midday'].includes(k))) return null;
-  if(['workStart','workEnd','midday'].some(k=>v[k]!==undefined&&typeof v[k]!=='boolean'))return null;
+  if (Object.keys(v).some((k) => !['mode', 'everyHours', 'times', 'workStart', 'workEnd', 'midday', 'deadline3', 'deadline1', 'deadline0'].includes(k))) return null;
+  if(['workStart','workEnd','midday','deadline3','deadline1','deadline0'].some(k=>v[k]!==undefined&&typeof v[k]!=='boolean'))return null;
   const mode = v.mode ?? 'auto';
   const every = v.everyHours ?? 0;
   const times = v.times ?? [];
   if (mode !== 'auto' && mode !== 'off') return null;
   if (typeof every !== 'number' || !Number.isFinite(every) || (every!==0&&every<0.25)) return null;
   if (!Array.isArray(times) || times.some((t) => typeof t !== 'string' || !TIME.test(t))) return null;
-  return { mode, everyHours: every, times: [...new Set(times)].sort(), workStart:v.workStart!==false,workEnd:v.workEnd!==false,midday:typeof v.midday==='boolean'?v.midday:every>0||times.length>0 };
+  return { mode, everyHours: every, times: [...new Set(times)].sort(), workStart:v.workStart!==false,workEnd:v.workEnd!==false,deadline3:v.deadline3!==false,deadline1:v.deadline1!==false,deadline0:v.deadline0!==false,midday:typeof v.midday==='boolean'?v.midday:every>0||times.length>0 };
 }
 // '10:00, 9:5, 15:30' → ['09:05', '10:00', '15:30']. 못 읽는 게 있으면 { error }
 export function parseTimes(text) {

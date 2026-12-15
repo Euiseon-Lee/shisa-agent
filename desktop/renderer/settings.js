@@ -940,6 +940,7 @@ function renderReminder() {
   $('rem-start').checked=r.workStart;
   $('rem-end').checked=r.workEnd;
   $('rem-midday').checked=r.midday;
+  for(const n of [3,1,0]) $('rem-deadline'+n).checked=r['deadline'+n]!==false;
   $('rem-extra').hidden=!r.midday;
   const sel = $('rem-every');
   const hours = REMINDER_HOURS.includes(r.everyHours) ? REMINDER_HOURS : [...REMINDER_HOURS, r.everyHours].sort((a, b) => a - b);
@@ -952,6 +953,7 @@ function renderReminder() {
 $('rem-every').addEventListener('change', (e) => saveReminder({ everyHours: Number(e.target.value) || 0 }));
 $('rem-start').addEventListener('change',e=>saveReminder({workStart:e.target.checked}));
 $('rem-end').addEventListener('change',e=>saveReminder({workEnd:e.target.checked}));
+for(const n of [3,1,0]) $('rem-deadline'+n).addEventListener('change',e=>saveReminder({['deadline'+n]:e.target.checked}));
 $('rem-midday').addEventListener('change',e=>saveReminder({midday:e.target.checked,...(e.target.checked&&!reminder().times.length&&!reminder().everyHours?{times:['13:00']}: {})}));
 for(const kind of ['start','end']) $('rem-preview-'+kind).addEventListener('click',async()=>{
   try {const result=await cy.previewTodoReminder(kind);$('rem-err').textContent=result?.ok?t('settings.rem_preview_sent'):t('settings.rem_preview_fail');}

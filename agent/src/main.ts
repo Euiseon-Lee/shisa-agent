@@ -1,4 +1,5 @@
 // 데몬 엔트리포인트: 버스 + Slack + 주기 작업(세션·Slack 수집, 프로필 학습, 브리핑)
+import { language } from "./lang.ts";
 import { installFileLog, stallLag } from "./log.ts";
 import { loadConfig } from "./config.ts";
 import {TaskReminders} from './task-reminders.ts';
@@ -184,10 +185,17 @@ function remindToday() {
 //  - 퇴근 10분 전: 일정 알림(plan) 영상 + 퇴근 인사(local.leave). plan 영상의 한마디는 일정용이라 쓰지 않는다
 const workAlerts = new WorkAlerts(join(HOME_DIR, "lunch.json"));
 const GREET_QUIET_MS = 10 * 60e3;
+// 출근 인사에 덧붙이는 한 줄: 메일에서 날짜를 확실히 못 정한 내 할 일(확인 필요, todo-when.ts). 없거나 할 일 알림을 껐으면 빈 글
+function pickLine(): string {
+  if ((cfg as { todayReminder?: { mode?: string } }).todayReminder?.mode === "off") return ""; // 「알림 끄기」면 촉구도 하지 않는다
+  const n = store.openTodos().filter((t) => t.dateHint?.needsPick).length;
+  if (!n) return "";
+  return language() === "ja" ? `\n日付を決める必要があるタスクが${n}件あります。` : `\n날짜를 정해야 하는 할 일이 ${n}개 있어요.`;
+}
 function workTick() {
   const wh = workHoursOf(cfg as unknown as Record<string, unknown>);
   const start = workAlerts.due("start", wh);
-  if (start) { startGreetAt = Date.now(); bus.bubble({ id: LOCAL_GREET_ID, text: localLine("morning"), kind: "info", ttlMs: 60e3 }); }
+  if (start) { startGreetAt = Date.now(); bus.bubble({ id: LOCAL_GREET_ID, text: localLine("morning") + pickLine(), kind: "info", ttlMs: 60e3 }); }
   const busy = () => bus.activity.snapshot().danceClip === "plan"; // 일정 알림 춤 중이면 점심·퇴근은 다음 확인(1분 뒤)에
   const lunchDay = workAlerts.due("lunch", wh, busy());
   if (lunchDay) {
