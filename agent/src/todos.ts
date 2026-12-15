@@ -50,6 +50,8 @@ export function parsePatch(body: Record<string, unknown>): Result<TodoPatch> {
   if(body.reminder!==undefined) {try {out.reminder=parseTodoReminder(body.reminder);}catch(e){return fail((e as Error).message);}}
   if(body.schedule !== undefined) {try {out.schedule=parseSchedule(body.schedule);}catch(e){return fail((e as Error).message);}}
   if(body.stopRepeat !== undefined) {if(body.stopRepeat!==true)return fail('stopRepeat must be true');out.stopRepeat=true;}
+  // 확인 필요 할 일에서 고른 종류(그날 하는 일 on, 그때까지 끝낼 일 by, 날짜 없이 두기 none)
+  if(body.datePick !== undefined) {if(!['on','by','none'].includes(body.datePick as string))return fail('datePick must be on, by or none');out.datePick=body.datePick as 'on'|'by'|'none';}
   if (body.scheduledDate !== undefined) {
     const d = body.scheduledDate;
     if (d !== null && (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d) || !Number.isFinite(Date.parse(d)) || new Date(d).toISOString().slice(0,10) !== d)) return fail('scheduledDate must be a valid YYYY-MM-DD or null');
@@ -59,7 +61,7 @@ export function parsePatch(body: Record<string, unknown>): Result<TodoPatch> {
     if (typeof body.irrelevant !== 'boolean' || Object.keys(body).length !== 1) return fail('irrelevant must be a standalone boolean patch');
     out.irrelevant = body.irrelevant;
   }
-  for (const k of Object.keys(body)) if (!["title", "priority", "link", "note", "status", "description", "doing", "today", "projectId", "scheduledDate", "schedule", "stopRepeat", "irrelevant", "reminder"].includes(k)) return fail(`unknown field: ${k}`);
+  for (const k of Object.keys(body)) if (!["title", "priority", "link", "note", "status", "description", "doing", "today", "projectId", "scheduledDate", "schedule", "stopRepeat", "irrelevant", "reminder", "datePick"].includes(k)) return fail(`unknown field: ${k}`);
   if (body.title !== undefined) { const r = cleanTitle(body.title); if (!r.ok) return r; out.title = r.value; }
   if (body.priority !== undefined) { const r = cleanPriority(body.priority); if (!r.ok) return r; out.priority = r.value; }
   if (body.link !== undefined) { const r = cleanLink(body.link); if (!r.ok) return r; out.link = r.value; }

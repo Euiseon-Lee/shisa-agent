@@ -96,6 +96,7 @@ export function sanitizeTodoPatch(v, { allowStatus = true } = {}) {
   else if(v.reminder && /^([01]\d|2[0-3]):[0-5]\d$/.test(v.reminder.time) && [0,1].includes(v.reminder.daysBefore))out.reminder={time:v.reminder.time,daysBefore:v.reminder.daysBefore};
   if(v.schedule === null || (v.schedule && ['range','repeat'].includes(v.schedule.mode))) out.schedule = v.schedule;
   if(v.stopRepeat === true) out.stopRepeat = true;
+  if(['on','by','none'].includes(v.datePick)) out.datePick = v.datePick;
   if (v.scheduledDate === null || (typeof v.scheduledDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.scheduledDate))) out.scheduledDate = v.scheduledDate;
   if (typeof v.irrelevant === 'boolean') out.irrelevant = v.irrelevant;
   if (typeof v.title === 'string') out.title = v.title;
@@ -177,6 +178,9 @@ export function dateTooltip(t, day = localDay()) {
   if(elapsed>0 && t.status!=='done' && !t.done)lines.push(repeating?`${tr('panel.repeat_due',{date})} D+${elapsed}`:`D+${elapsed}`);
   if(t.eventDate)lines.push(tr('panel.date_event',{date:format(t.eventDate)}));
   if(t.dateKind==='recommended')lines.push(tr('panel.date_unconfirmed'));
+  // 메일에서 판별해 넣은 날짜: 그때까지 끝낼 일이면 알리고, 근거 원문 한 줄
+  if(t.dateHint?.deadline)lines.push(tr('panel.date_by_deadline'));
+  if(t.dateHint?.evidence)lines.push(tr('panel.mail_date_evidence',{text:t.dateHint.evidence}));
   return lines.join('\n');
 }
 export function dateTag(t, day = localDay()) {

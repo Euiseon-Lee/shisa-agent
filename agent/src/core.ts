@@ -3,7 +3,8 @@ import { sourceMetadata } from "./todo-source-meta.ts";
 import { randomUUID } from "node:crypto";
 import { HOME_DIR, type Config } from "./config.ts";
 import type { Bus } from "./bus.ts";
-import { LEDGER_KEEP_DAYS, TRASH_KEEP_DAYS, type Store, type Proposal, type Todo, type TodoPatch, type AutoEvidence, type TrashedTodo } from "./store.ts";
+import { planFromWhen } from "./todo-when.ts";
+import { LEDGER_KEEP_DAYS, TRASH_KEEP_DAYS, kstDay, type Store, type Proposal, type Todo, type TodoPatch, type AutoEvidence, type TrashedTodo } from "./store.ts";
 import { buildPreview, focusOps, opPatch, opsSummary, todoRev, trashedNote, type NewTodo, type PreviewItem, type TodoOp } from "./todos.ts";
 import { askTodo as realAskTodo, getAsk, lastExchange, markAsk, saveAsk, type AskTodo, type AskOutcome } from "./todo-ask.ts";
 import { TodoRules, evaluateRules, parseRule, ruleChanges, ruleMatches, ruleSummary, withNote, RULE_GUIDE, type RuleProposal, type RuleChange, type RuleSkip, type TodoRule } from "./todo-rules.ts";
@@ -556,18 +557,26 @@ export class Agent {
     for (const td of todos) {
       // 할 일 규칙(결정적): 우선순위·메모를 덮고, skip이면 새로 만들지 않는다(이미 있는 할 일은 그대로)
       const rule = evaluateRules(rules, { title: td.title, source: td.source });
-      const exists = !!this.store.getTodo(td.key);
+      const prev = this.store.getTodo(td.key), exists = !!prev;
+      // 이미 「참석만」으로 기록된 메일 할 일은 다시 들어와도 우선순위 3을 지킨다(규칙이 정했으면 규칙, 직접 고쳤으면 그 값 — upsertTodo)
+      const keepAttendee = prev?.source === "mail" && prev.dateHint?.role === "attendee" ? 3 : undefined;
       if (rule.skip && !exists) { this.rules.hit(rule.ruleIds); continue; }
       // 원본은 모델이 쓴 걸 믿지 않고 참조 키로 KG·git에서 찾는다
       const ref = td.source_ref?.trim() || td.key;
       const origin = resolveOrigin(this.store, ref, { link: td.link, gitShow: this.deps.gitShow });
       const up = this.store.upsertTodo({
-        id: td.key, title: td.title, source: td.source, link: td.link, priority: rule.priority ?? td.priority,
+        id: td.key, title: td.title, source: td.source, link: td.link, priority: rule.priority ?? keepAttendee ?? td.priority,
         ...(rule.note && !exists ? { note: rule.note } : {}),
         ...(td.description?.trim() ? { description: td.description.trim().slice(0, 500) } : {}),
         ...(td.source_ref?.trim() ? { sourceRef: td.source_ref.trim().slice(0, 300) } : {}),
         ...(origin && origin.kind !== "other" ? { origin } : {}),
       });
+      // 메일 할 일: 날짜·종류·역할 판별(when)을 새 할 일에만 적용. 규칙이 우선순위를 정했으면 그걸 지킨다
+      if (up === "added" && td.source === "mail") {
+        // 규칙 「참석만」: 모델 판단과 상관없이 참석자로 본다(확인 필요 안 띄움, 우선순위 3)
+        const when = rule.attendee ? { kind: "none" as const, sure: false, ...td.when, role: "attendee" as const } : td.when;
+        this.store.applyWhenPlan(td.key, planFromWhen(when, kstDay(Date.now())), { priority: rule.priority === undefined });
+      }
       if (rule.rule && (up === "added" || (up === "updated" && rule.priority !== undefined))) {
         this.store.setAppliedRule(td.key, rule.rule);
         if (up === "added") this.rules.hit(rule.ruleIds);
@@ -953,6 +962,7 @@ ${meetingsContext(this.store)}`,
       this.store.ruleUpdateTodo(c.id, { priority: c.after.priority, note: c.after.note });
       this.store.setAppliedRule(c.id, { id: rule.id, text: rule.text });
     }
+    if (p.effect.attendee) for (const t of this.store.openTodos()) if (t.dateHint && ruleMatches(p, t)) this.store.markAttendee(t.id); // 메일 할 일만(판별 기록이 있는 것)
     if (changes.length) this.rules.hit([rule.id], changes.length);
     recordFeedback(this.store, { kind: "todo_rule_added", ref: rule.id, note: `${rule.text} (${ruleSummary(rule)}) — 기존 ${changes.length}개 적용` });
     this.changed();

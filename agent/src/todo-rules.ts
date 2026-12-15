@@ -14,7 +14,8 @@ import type { Store, Todo } from "./store.ts";
 import { t } from "./i18n.ts";
 
 export type RuleMatch = { keywords?: string[]; sources?: string[]; titleRegex?: string; description: string };
-export type RuleEffect = { priority?: 1 | 2 | 3 | 4; backlog?: boolean; skip?: boolean; note?: string };
+// attendee: 메일 할 일을 참석만 하는 일로 본다(우선순위 3, 확인 필요 안 띄움, todo-when.ts)
+export type RuleEffect = { priority?: 1 | 2 | 3 | 4; backlog?: boolean; skip?: boolean; note?: string; attendee?: boolean };
 export type RuleProposal = { text: string; match: RuleMatch; effect: RuleEffect };
 export type TodoRule = RuleProposal & { id: string; enabled: boolean; created: string; hits: number };
 export type AppliedRule = { id: string; text: string };
@@ -78,7 +79,7 @@ export function parseRule(v: unknown): Result<RuleProposal> {
 
   const e = r.effect as Record<string, unknown> | undefined;
   if (!e || typeof e !== "object" || Array.isArray(e)) return fail("rule effect required");
-  for (const k of Object.keys(e)) if (!["priority", "backlog", "skip", "note"].includes(k)) return fail(`unknown effect field: ${k}`);
+  for (const k of Object.keys(e)) if (!["priority", "backlog", "skip", "note", "attendee"].includes(k)) return fail(`unknown effect field: ${k}`);
   const effect: RuleEffect = {};
   if (e.priority !== undefined && e.priority !== null) {
     if (![1, 2, 3, 4].includes(e.priority as number)) return fail("effect priority must be 1..4");
@@ -88,12 +89,14 @@ export function parseRule(v: unknown): Result<RuleProposal> {
   if (e.skip !== undefined && e.skip !== null && typeof e.skip !== "boolean") return fail("effect skip must be boolean");
   if (e.backlog === true) { effect.backlog = true; effect.priority = 4; } // 백로그 = P4
   if (e.skip === true) effect.skip = true;
+  if (e.attendee !== undefined && e.attendee !== null && typeof e.attendee !== "boolean") return fail("effect attendee must be boolean");
+  if (e.attendee === true) { effect.attendee = true; effect.priority ??= 3; } // 참석만 = 우선순위 3(직접 준 우선순위·백로그가 있으면 그쪽)
   if (e.note !== undefined && e.note !== null) {
     if (typeof e.note !== "string") return fail("effect note must be string");
     const n = e.note.replace(/\s+/g, " ").trim();
     if (n) effect.note = n;
   }
-  if (effect.priority === undefined && !effect.skip && !effect.note) return fail("effect needs priority, backlog, skip or note");
+  if (effect.priority === undefined && !effect.skip && !effect.note && !effect.attendee) return fail("effect needs priority, backlog, skip, note or attendee");
   return { ok: true, value: { text, match, effect } };
 }
 
@@ -109,13 +112,14 @@ export function ruleMatches(rule: Pick<RuleProposal, "match">, t: { title: strin
   return !!re && re.test(title);
 }
 
-export type RuleOutcome = { priority?: number; note?: string; skip: boolean; rule?: AppliedRule; ruleIds: string[] };
+export type RuleOutcome = { priority?: number; note?: string; skip: boolean; attendee?: boolean; rule?: AppliedRule; ruleIds: string[] };
 
 // 새 할 일에 규칙 적용(결정적). rules는 아무 순서 — 최근 규칙이 이긴다
 export function evaluateRules(rules: TodoRule[], t: { title: string; source?: string }): RuleOutcome {
   const hit = rules.filter((r) => r.enabled && ruleMatches(r, t)).sort((a, b) => b.created.localeCompare(a.created));
   const out: RuleOutcome = { skip: hit.some((r) => r.effect.skip), ruleIds: hit.map((r) => r.id) };
-  const top = hit.find((r) => r.effect.priority !== undefined || r.effect.note) ?? hit[0];
+  if (hit.some((r) => r.effect.attendee)) out.attendee = true;
+  const top = hit.find((r) => r.effect.priority !== undefined || r.effect.note || r.effect.attendee) ?? hit[0];
   if (top) {
     out.rule = { id: top.id, text: top.text };
     const p = hit.find((r) => r.effect.priority !== undefined)?.effect.priority;
@@ -145,7 +149,8 @@ export function ruleSummary(r: Pick<RuleProposal, "match" | "effect">): string {
   ].filter(Boolean).join(" + ");
   const eff = [
     e.skip ? t("say.rule_skip") : "",
-    e.priority !== undefined && PRIO_KO[e.priority] ? t(PRIO_KO[e.priority]) : "",
+    e.priority !== undefined && PRIO_KO[e.priority] && !(e.attendee && e.priority === 3) ? t(PRIO_KO[e.priority]) : "",
+    e.attendee ? t("say.rule_attendee") : "",
     e.note ? t("say.rule_note", { note: e.note }) : "",
   ].filter(Boolean).join(", ");
   return `${cond} → ${eff}`;
@@ -241,7 +246,7 @@ export class TodoRules {
 function ruleKey(r: Pick<RuleProposal, "match" | "effect">): string {
   const e = r.effect;
   return JSON.stringify([[...(r.match.keywords ?? [])].sort(), [...(r.match.sources ?? [])].sort(), r.match.titleRegex ?? "",
-    e.backlog ? 4 : e.priority ?? null, !!e.skip, e.note ?? ""]);
+    e.backlog ? 4 : e.priority ?? null, !!e.skip, e.note ?? "", !!e.attendee]);
 }
 
 export function ensureRuleTable(store: Store) {
@@ -310,6 +315,7 @@ export const RULE_SCHEMA = {
             backlog: { type: "boolean", description: "기한 없고 안 중요함 → 백로그(P4). '매우 낮음'·'신경 안 써도 됨'" },
             skip: { type: "boolean", description: "아예 할 일로 만들지 말라('앞으로 X는 올리지 마')" },
             note: { type: "string", description: "새 할 일에 붙일 짧은 메모(선택)" },
+            attendee: { type: "boolean", description: "메일 할 일을 내가 맡은 일이 아니라 참석만 하는 일로 본다('X는 참석만 하면 돼', '내 담당 아님')" },
           },
         },
       },
@@ -318,4 +324,4 @@ export const RULE_SCHEMA = {
   description: "사용자가 '앞으로', '항상', '모든 X는', 'X는 다', '이런 건' 처럼 앞으로도 계속 적용할 지시를 했을 때만. 아니면 null.",
 } as const;
 
-export const RULE_GUIDE = `- 사용자가 "앞으로", "항상", "모든 X는", "X는 다 …", "이런 건 …"처럼 앞으로도 계속 지킬 지시를 하면 rule에 넣는다(아니면 rule은 null). match는 제목 낱말(keywords) 위주로, 표기가 여럿이면 다 넣는다. "우선순위 매우 낮음·신경 안 써도 됨·언젠가" → effect.backlog=true. "올리지 마/만들지 마" → effect.skip=true.`;
+export const RULE_GUIDE = `- 사용자가 "앞으로", "항상", "모든 X는", "X는 다 …", "이런 건 …"처럼 앞으로도 계속 지킬 지시를 하면 rule에 넣는다(아니면 rule은 null). match는 제목 낱말(keywords) 위주로, 표기가 여럿이면 다 넣는다. "우선순위 매우 낮음·신경 안 써도 됨·언젠가" → effect.backlog=true. "올리지 마/만들지 마" → effect.skip=true. "X는 참석만 하면 돼·내 담당 아님" → effect.attendee=true.`;

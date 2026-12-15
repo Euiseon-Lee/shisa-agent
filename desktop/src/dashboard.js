@@ -12,6 +12,16 @@ export const SECTIONS = ['setup', 'overview', 'projects', 'calendar', 'todos', '
 export const SECTION_LABELS = Object.defineProperties({}, Object.fromEntries(SECTIONS.map((s) => [s, { get: () => tr(`panel.sec_${s}`), enumerable: true }])));
 
 // 모르는 섹션은 null. 예전 말풍선 open.section=scrum 은 오늘 표로
+// 메일 날짜 판별(데몬 todo-when.ts) → 화면에 쓰는 칸만. 모양이 이상하면 없는 것으로 본다
+function dateHintOf(v) {
+  if (!v || typeof v !== 'object' || !['on', 'by', 'none'].includes(v.kind) || !['owner', 'attendee'].includes(v.role)) return undefined;
+  const day = (x) => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : undefined;
+  return { kind: v.kind, role: v.role, sure: v.sure === true,
+    ...(day(v.date) ? { date: v.date } : {}),
+    ...(typeof v.evidence === 'string' && v.evidence.trim() ? { evidence: v.evidence.trim().slice(0, 120) } : {}),
+    ...(v.deadline === true ? { deadline: true } : {}), ...(v.needsPick === true ? { needsPick: true } : {}) };
+}
+
 export function normalizeSection(s) {
   if (s === 'scrum') return 'today';
   return SECTIONS.includes(s) ? s : null;
@@ -77,6 +87,7 @@ export function groupTodos(todos) {
 
       ...(t.schedule ? {schedule:t.schedule} : {}), ...(t.seriesId ? {seriesId:t.seriesId} : {}),
       ...(str(t.scheduledDate) ? { scheduledDate: t.scheduledDate } : {}), ...(str(t.repeatOn) ? { repeatOn: t.repeatOn } : {}), // 쉬는 날이라 옮긴 반복 회차의 원래 날짜
+      ...(dateHintOf(t.dateHint) ? { dateHint: dateHintOf(t.dateHint) } : {}), // 메일 날짜 판별(확인 필요, 참석만, 근거)
       ...(t.reminder ? {reminder:t.reminder} : {}),
       ...(t.eventDate ? {eventDate:t.eventDate, responseDueDate:t.responseDueDate, recommendedDate:t.recommendedDate, dateKind:t.dateKind} : {}),
       ...(t.appliedRule && str(t.appliedRule.text) ? { appliedRule: { id: str(t.appliedRule.id), text: t.appliedRule.text } } : {}), // 적용된 할 일 규칙

@@ -70,7 +70,7 @@ test("openaiStrict: 선택 속성엔 없음 자리, 원래 null(지우기)인 li
   // 규칙 effect 는 원래 required 가 없다 → 키 전부 required
   const rule = (openaiStrict(CHAT_SCHEMA) as any).properties.rule.anyOf[1];
   assert.deepEqual([...rule.required].sort(), ["effect", "match", "text"]);
-  assert.deepEqual([...rule.properties.effect.required].sort(), ["backlog", "note", "priority", "skip"]);
+  assert.deepEqual([...rule.properties.effect.required].sort(), ["attendee", "backlog", "note", "priority", "skip"]);
 });
 
 test("openaiUnstrict: 덧붙인 없음 자리만 빼고, 원래 null 을 받는 값은 남긴다", () => {

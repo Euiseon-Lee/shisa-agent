@@ -12,6 +12,8 @@ export type ParsedMail = {
   messageId?: string;    // <> 뺀 Message-ID
   text: string;          // 본문(텍스트, 공백 정리)
   bulk: boolean;         // 광고·뉴스레터·자동 발송으로 보인다(List-Unsubscribe·List-Id·Precedence bulk·noreply 보낸 사람)
+  to: string[];          // 받는 사람 주소(소문자). 할 일 판별에서 내가 직접 받았는지 본다
+  cc: string[];          // 참조 주소(소문자)
 };
 
 type Headers = Map<string, string>;
@@ -137,6 +139,18 @@ function addrOf(from: string): string {
   return (m ? m[1] : from).trim().toLowerCase();
 }
 
+// 주소 목록 머리말(To·Cc) → 주소만(소문자). 따옴표 안 쉼표(「"홍, 길동" <a@b>」)는 나누지 않는다
+export function addrList(v: string): string[] {
+  const out: string[] = []; let cur = "", q = false, angle = false;
+  const push = () => { const a = addrOf(decodeWords(cur)); if (/^[^\s@<>",;]+@[^\s@<>",;]+$/.test(a)) out.push(a); cur = ""; };
+  for (const ch of v) {
+    if (ch === '"') q = !q; else if (ch === "<") angle = true; else if (ch === ">") angle = false;
+    if ((ch === "," || ch === ";") && !q && !angle) push(); else cur += ch;
+  }
+  push();
+  return [...new Set(out)];
+}
+
 const BULK_FROM = /(^|[._+-])(no-?reply|do-?not-?reply|donotreply|mailer-daemon|newsletter|news|marketing|promo)([._+-]|@)/i;
 
 // 원문(Buffer, 앞부분만이어도 된다) → ParsedMail
@@ -158,6 +172,8 @@ export function parseMail(src: Buffer | string): ParsedMail {
     ...(messageId ? { messageId } : {}),
     text: tidy(body?.text ?? ""),
     bulk,
+    to: addrList(h.get("to") ?? ""),
+    cc: addrList(h.get("cc") ?? ""),
   };
 }
 

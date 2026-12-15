@@ -3,6 +3,7 @@ import { invitationDates, type EventDates } from './todo-event-date.ts';
 import { parseTodoReminder, type TodoReminder } from './todo-reminder.ts';
 import { parseSchedule, addScheduleDays, scheduleMatchesDay, repeatWorkDay, scheduledViewDate, type TodoSchedule } from "./todo-schedule.ts";
 import { isWorkDay } from "./work-hours.ts";
+import { parseDateHint, type DateHint, type WhenPlan } from "./todo-when.ts";
 // 로컬 지식그래프 + 작업 상태. node:sqlite 하나에 다 담는다(~/.cy-agent/cy.db).
 import { localDate } from "./calendar.ts";
 import { chmodSync } from "node:fs";
@@ -28,6 +29,7 @@ export type Todo = EventDates & {
   sourceRef?: string;           // 원본 참조 키(slack:<ch>:<ts>, commit:<repo>@<sha>, mail:<id> …)
   sort?: number;                // 같은 우선순위 안 수동 순서(드래그)
   appliedRule?: { id: string; text: string }; // 이 할 일에 적용된 할 일 규칙(todo-rules.ts)
+  dateHint?: DateHint;          // 메일에서 판별한 날짜·종류·역할(todo-when.ts). needsPick 이면 사용자가 날짜를 골라야 한다
   progress?: string; progressAt?: string; // 어디까지 됐는지(주기 진행 확인 todo-progress.ts 가 씀 — 사용자 필드 아님)
   doing?: boolean; // 사용자가 직접 정한 (진행중): true 켬 · false 끔 · 없음 = 자동(progress 가 있으면 진행중)
   projectId?: string; // 묶인 직접 만든 프로젝트(manual-projects.ts). 없으면 어느 프로젝트에도 안 묶임
@@ -54,7 +56,7 @@ export type AutoEvidence = { ids: string[]; permalink?: string };
 export type TodoField = "title" | "priority" | "link" | "note" | "status" | "description";
 // today: 오늘 할 일 = 우선순위 1(오늘 반드시). true·날짜 글 = 오늘 할 일에 넣기(P1), false·null = 빼기(P1 이면 P2 이번 주로, 할 일은 그대로)
 // projectId: 직접 만든 프로젝트에 묶기(id)·빼기(null). 사용자 필드(userEdited)로 치지 않는다
-export type TodoPatch = { reminder?: TodoReminder | null; schedule?: TodoSchedule | null; stopRepeat?: boolean; scheduledDate?: string | null; irrelevant?: boolean; title?: string; priority?: number; link?: string | null; note?: string | null; status?: "open" | "done"; description?: string | null; doing?: boolean | null; today?: boolean | string | null; projectId?: string | null };
+export type TodoPatch = { datePick?: "on" | "by" | "none"; reminder?: TodoReminder | null; schedule?: TodoSchedule | null; stopRepeat?: boolean; scheduledDate?: string | null; irrelevant?: boolean; title?: string; priority?: number; link?: string | null; note?: string | null; status?: "open" | "done"; description?: string | null; doing?: boolean | null; today?: boolean | string | null; projectId?: string | null };
 // 휴지통에 든 할 일(패널 '휴지통' 그룹). priority·status는 옮기기 전 것
 export type TrashedTodo = Todo & { trashedAt: string; prevStatus: string };
 export const TRASH_KEEP_DAYS = 30; // 휴지통에 이보다 오래 있으면 영구 삭제
@@ -131,7 +133,7 @@ function todoRow(r: any): Todo {
     ...(r.repeat_on && r.scheduled_date && r.repeat_on !== r.scheduled_date ? { repeatOn: r.repeat_on } : {}), // 쉬는 날이라 옮긴 반복 회차의 원래 날짜
     ...(r.reminder ? {reminder:JSON.parse(r.reminder)} : {}),
     ...(r.scheduled_date ? { scheduledDate: scheduledViewDate(r.schedule ? JSON.parse(r.schedule) : undefined, r.scheduled_date, kstDay(now())) } : {}),
-    ...invitationDates({title:r.title,description:r.description,note:r.note,created:r.created,scheduledDate:r.scheduled_date,schedule:r.schedule,dateManual:!!r.date_manual}),
+    ...invitationDates({title:r.title,description:r.description,note:r.note,created:r.created,scheduledDate:r.scheduled_date,schedule:r.schedule,dateManual:!!r.date_manual || !!parseDateHint(r.date_hint)}), // 메일 판별(date_hint)이 있으면 초대 메일 추정 날짜를 붙이지 않는다(확인 필요, 날짜 없이 두기 포함)
     ...(r.done_at ? { doneAt: r.done_at } : {}),
     ...(r.irrelevant_at ? { irrelevantAt: r.irrelevant_at } : {}),
     ...(r.note ? { note: r.note } : {}), ...(r.updated ? { updated: r.updated } : {}), userEdited: edited,
@@ -145,6 +147,7 @@ function todoRow(r: any): Todo {
     ...(Number.isFinite(r.schedule_sort) ? { scheduleSort: r.schedule_sort } : {}),
     ...(r.sort !== null && r.sort !== undefined ? { sort: r.sort } : {}),
     ...(rule ? { appliedRule: rule } : {}),
+    ...(r.date_hint && parseDateHint(r.date_hint) ? { dateHint: parseDateHint(r.date_hint) } : {}),
     ...(r.progress ? { progress: r.progress, ...(r.progress_at ? { progressAt: r.progress_at } : {}) } : {}),
     ...(r.doing === 1 || r.doing === 0 ? { doing: r.doing === 1 } : {}),
     ...(r.project_id ? { projectId: r.project_id } : {}),
@@ -182,7 +185,7 @@ export class Store {
       ["scheduled_date", "TEXT"], ["done_at", "TEXT"], ["irrelevant_at", "TEXT"], ["date_manual", "INTEGER NOT NULL DEFAULT 0"], ["reminder", "TEXT"],
       ["note", "TEXT"], ["updated", "TEXT"], ["user_edited", "TEXT NOT NULL DEFAULT '[]'"],
       ["done_by", "TEXT"], ["auto_reason", "TEXT"], ["auto_evidence", "TEXT"], ["auto_reverted", "INTEGER NOT NULL DEFAULT 0"],
-      ["description", "TEXT"], ["origin", "TEXT"], ["source_ref", "TEXT"], ["sort", "REAL"], ["applied_rule", "TEXT"],
+      ["description", "TEXT"], ["origin", "TEXT"], ["source_ref", "TEXT"], ["sort", "REAL"], ["applied_rule", "TEXT"], ["date_hint", "TEXT"],
       ["trashed_at", "TEXT"], ["prev_status", "TEXT"], ["prev_priority", "INTEGER"], // 휴지통: 옮긴 때 · 되살릴 상태·우선순위
       ["progress", "TEXT"], ["progress_at", "TEXT"], // 어디까지 됐는지(todo-progress.ts)
       ["doing", "INTEGER"], // 사용자가 누른 (진행중) 토글: 1 켬 · 0 끔 · NULL 자동
@@ -538,6 +541,28 @@ export class Store {
   }
 
   // 적용된 할 일 규칙 기록(사용자 편집 아님)
+  // 메일 할 일 판별 결과(todo-when.ts)를 새 할 일에 적용한다. 사용자가 고친 게 아니라 user_edited·date_manual 은 그대로 둔다
+  applyWhenPlan(id: string, plan: WhenPlan, opts: { priority?: boolean } = {}) {
+    // 「이미 날짜가 있나」는 저장된 칸으로 본다. getTodo 의 scheduledDate 에는 초대 메일 추정 날짜(가상)가 섞여 있다
+    const cur = this.db.prepare("SELECT schedule, scheduled_date, user_edited FROM todos WHERE id = ?").get(id) as { schedule: string | null; scheduled_date: string | null; user_edited: string } | undefined;
+    const edited = cur ? (JSON.parse(cur.user_edited || "[]") as unknown[]).length > 0 : false;
+    if (!cur || cur.schedule || cur.scheduled_date || edited) {
+      if (cur) { const { needsPick: _n, ...hint } = plan.hint; this.db.prepare("UPDATE todos SET date_hint = ? WHERE id = ?").run(JSON.stringify(hint), id); }
+      return;
+    }
+    const schedule = plan.schedule ? parseSchedule(plan.schedule) : undefined;
+    this.db.prepare("UPDATE todos SET date_hint = ?, schedule = ?, scheduled_date = ? WHERE id = ?")
+      .run(JSON.stringify(plan.hint), schedule ? JSON.stringify(schedule) : null, schedule?.start ?? plan.scheduledDate ?? null, id);
+    if (opts.priority !== false && plan.priority !== undefined) this.db.prepare("UPDATE todos SET priority = ? WHERE id = ?").run(plan.priority, id);
+  }
+
+  // 규칙 「참석만」을 이미 있는 할 일에 적용: 판별 기록을 참석자로 바꾸고 확인 필요를 푼다(날짜는 그대로)
+  markAttendee(id: string) {
+    const hint = this.getTodo(id)?.dateHint;
+    if (!hint) return;
+    const { needsPick: _n, ...rest } = hint;
+    this.db.prepare("UPDATE todos SET date_hint = ? WHERE id = ?").run(JSON.stringify({ ...rest, role: "attendee" }), id);
+  }
   setAppliedRule(id: string, rule: { id: string; text: string } | null) {
     this.db.prepare("UPDATE todos SET applied_rule = ? WHERE id = ?").run(rule ? JSON.stringify({ id: rule.id, text: rule.text }) : null, id);
   }
@@ -601,6 +626,22 @@ export class Store {
 
   // 사용자 수정: 바꾼 필드를 user_edited에 기억한다. 없는 id면 undefined
   editTodo(id: string, patch: TodoPatch): Todo | undefined {
+    // 확인 필요(dateHint.needsPick): 사용자가 종류를 고르거나 날짜를 직접 바꾸면 푼다. 그때까지 끝낼 일을 고르면 마감 알림 대상.
+    // 판별 기록은 저장이 성공한 뒤에 고친다(잘못된 날짜로 실패하면 확인 필요가 그대로 남게)
+    const hinted = this.getTodo(id)?.dateHint;
+    let next: DateHint | undefined;
+    if (hinted && (patch.datePick !== undefined || patch.schedule !== undefined || patch.scheduledDate !== undefined || patch.today !== undefined)) {
+      const { needsPick: _n, deadline: _d, ...base } = hinted;
+      next = patch.datePick !== undefined ? { ...base, kind: patch.datePick, ...(patch.datePick === "by" ? { deadline: true } : {}) }
+        : { ...base, ...(hinted.deadline ? { deadline: true } : {}) };
+    }
+    const { datePick: _p, ...rest } = patch;
+    const out = Object.keys(rest).length ? this.editTodoFields(id, rest) : this.getTodo(id);
+    if (!out || !next) return out;
+    this.db.prepare("UPDATE todos SET date_hint = ? WHERE id = ?").run(JSON.stringify(next), id);
+    return this.getTodo(id);
+  }
+  private editTodoFields(id: string, patch: TodoPatch): Todo | undefined {
     if(patch.reminder !== undefined) parseTodoReminder(patch.reminder);
     if (patch.schedule !== undefined) {
       const schedule = parseSchedule(patch.schedule);

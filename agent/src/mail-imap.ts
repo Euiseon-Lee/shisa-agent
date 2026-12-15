@@ -32,6 +32,8 @@ export type MailItem = {
   messageId?: string;
   link?: string;         // Gmail 이면 그 메일을 여는 주소
   account?: string;      // 어느 계정으로 받았나(받는 주소). 동기화가 붙인다(mail-sync.ts)
+  to?: string[];         // 받는 사람 주소(소문자) — 할 일 판별용(내가 직접 받았나, 배포 목록인가)
+  cc?: string[];         // 참조 주소(소문자)
 };
 
 export type MailFailCode = "auth" | "app-password" | "imap-off" | "web-login" | "admin" | "network" | "timeout" | "tls" | "readonly" | "config" | "unknown";
@@ -180,6 +182,7 @@ export async function fetchRecentMail(c: MailTarget, opts: MailFetchOpts = {}): 
             body,
             ...(attachments.length ? { attachments } : {}),
             unread: !(m.flags?.has("\\Seen") ?? false), bulk: p.bulk,
+            ...(p.to.length ? { to: p.to } : {}), ...(p.cc.length ? { cc: p.cc } : {}),
             ...(p.messageId ? { messageId: p.messageId } : {}),
             ...(gm && p.messageId ? { link: `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(`rfc822msgid:${p.messageId}`)}` } : {}),
           });

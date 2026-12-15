@@ -108,6 +108,20 @@ export function mailAggregate(accounts: MailAccountState[], sinceHours?: number)
 
 const kstHm = (iso?: string) => (iso ? new Date(Date.parse(iso) + 9 * 3600e3).toISOString().slice(5, 16).replace("T", " ") : "");
 
+// 배포 목록으로 보이는 주소(전체·팀·공지용). 할 일 판별에서 「참석만」 근거로 쓴다
+const LIST_ADDR = /^(all|everyone|staff|employees?|members?|announce(ments?)?|notice|noti|news|dl|group|team)([._+-]|@)|[._+-](all|team|group|dl|list|members?)([._+-]|@)/i;
+// 받는 사람·참조 요약(주소는 넘기지 않는다): 내가 직접 받았는지, 몇 명에게 갔는지, 배포 목록인지
+export function recipientsNote(m: Pick<MailItem, "to" | "cc" | "account">): string {
+  const to = m.to ?? [], cc = m.cc ?? [];
+  if (!to.length && !cc.length) return "";
+  const me = (m.account ?? "").toLowerCase();
+  const mine = (xs: string[]) => (me ? (xs.includes(me) ? "나 포함" : "나 없음") : "");
+  const part = (label: string, xs: string[]) => (xs.length ? `${label} ${xs.length}명${mine(xs) ? `(${mine(xs)})` : ""}` : "");
+  const list = [...to, ...cc].some((x) => LIST_ADDR.test(x));
+  const via = me && !to.includes(me) && !cc.includes(me) ? "나는 받는 사람과 참조에 없음(배포 목록이나 숨은 참조로 받음)" : "";
+  return [part("받는 사람", to), part("참조", cc), list ? "배포 목록 주소 있음" : "", via].filter(Boolean).join(", ");
+}
+
 // 메일 한 통 → 맥락 한 줄(데이터, 지시 아님). 개수 상한 없음. 목록엔 본문 앞부분만(전체 본문은 사용자가 가리킨 메일만 — mail-pick.ts). 받은 계정(받는 주소)을 줄마다 붙인다
 export function mailLine(m: MailItem): string {
   const tags = [m.unread ? "안 읽음" : "", m.bulk ? "광고·뉴스레터·자동 발송으로 보임" : ""].filter(Boolean).join(", ");
@@ -115,7 +129,8 @@ export function mailLine(m: MailItem): string {
   const to = m.account ? ` (받은 계정 ${m.account})` : "";
   const cut = (m.body ?? "").replace(/\s+/g, " ").trim().length > (m.snippet ?? "").replace(/…$/, "").length;
   const att = attachLine(m);
-  return `- [${kstHm(m.date)}]${to} ${m.from} — 「${m.subject}」${tags ? ` (${tags})` : ""} ref=${ref}${m.link ? ` 링크 ${m.link}` : ""}\n  - 본문 앞부분${cut ? "(전체 본문은 따로 있다)" : ""}: ${m.snippet || "(본문 없음)"}${att ? `\n  - ${att}` : ""}`;
+  const rcpt = recipientsNote(m);
+  return `- [${kstHm(m.date)}]${to} ${m.from} — 「${m.subject}」${tags ? ` (${tags})` : ""}${rcpt ? ` [${rcpt}]` : ""} ref=${ref}${m.link ? ` 링크 ${m.link}` : ""}\n  - 본문 앞부분${cut ? "(전체 본문은 따로 있다)" : ""}: ${m.snippet || "(본문 없음)"}${att ? `\n  - ${att}` : ""}`;
 }
 
 // 메일이 비었거나 못 가져왔을 때 맥락에 넣을 한 줄

@@ -1,6 +1,6 @@
 import { fitHeader } from './header-fit.js';
 import { metricLabel } from './metric-label.js';
-import { fullDateTime } from '../src/date-format.js';
+import { fullDateTime, numericDate } from '../src/date-format.js';
 import { language as personalLanguage, t as pt } from '../src/i18n.js';
 import { formatBriefing, normalizeBriefingCopy } from '../src/briefing-view.js';
 import { createStatisticsView } from './statistics-view.js';
@@ -1631,8 +1631,8 @@ function openReminderPicker(t) {
 function todoMenu(t) {
   return ui.menuButton('row-more', { label: pt("personal.할 일 메뉴"), title:tr('panel.task_manage'), size: 's', disabled: t.pending, items: () => [
     { label: t.scheduledDate ? pt("personal.날짜 변경") : pt("personal.날짜 지정"), iconImage: 'assets/todo-menu/calendar.png', onSelect: () => openDatePicker(t, null) },
-    { label: tr('panel.task_reminder')+(t.reminder?' · '+t.reminder.time:''), onSelect:()=>openReminderPicker(t) },
-    ...(t.seriesId ? [{label:pt("personal.반복 종료"),onSelect:()=>{
+    { label: tr('panel.task_reminder'), iconImage: 'assets/todo-menu/bell.svg', hint: t.reminder?.time, onSelect:()=>openReminderPicker(t) },
+    ...(t.seriesId ? [{label:pt("personal.반복 종료"),iconImage:'assets/todo-menu/repeat-stop.svg',onSelect:()=>{
       if(!confirm('앞으로의 반복 생성을 종료할까요? 이미 생성된 할 일과 완료 기록은 유지됩니다.'))return;
       mutate({kind:'edit',id:t.id,patch:{stopRepeat:true}},()=>cy.todoEdit(t.id,{stopRepeat:true}),'반복을 종료하지 못했어요',()=>loadSoon());
     }}] : []),
@@ -1866,6 +1866,25 @@ function renderTodos() {
     const g = gripFocus ? row?.querySelector('.todo-grip') : null;
     if (g) g.focus(); else row?.focus();
   }
+}
+
+// 확인 필요 줄 아래 선택: 그날 하는 일(하루로 열림) / 그때까지 끝낼 일(기간: 오늘 ~ 마감일) / 날짜 없이 두기.
+// 메일에서 찾은 날짜가 있으면 미리 채운다. 날짜 창에서 일정 미정으로 비우면 「날짜 없이 두기」와 같다
+function datePickBox(t) {
+  const today = vm.today?.date || localDay();
+  const plus = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return localDay(x); };
+  const found = t.dateHint?.date && t.dateHint.date >= today ? t.dateHint.date : null;
+  const save = (patch) => mutate({ kind: 'edit', id: t.id, patch }, () => cy.todoEdit(t.id, patch), tr('panel.pick_failed'), () => loadSoon());
+  const withPick = (kind) => (patch) => save({ ...patch, datePick: patch.scheduledDate || patch.schedule ? kind : 'none' });
+  const pickOn = (e) => openDatePicker({ ...t, scheduledDate: found || today, schedule: undefined }, e.currentTarget, withPick('on'));
+  const pickBy = (e) => openDatePicker(found && found > today ? { ...t, scheduledDate: today, schedule: { mode: 'range', start: today, end: found } }
+    : { ...t, scheduledDate: found || today, schedule: found ? undefined : { mode: 'range', start: today, end: plus(today, 7) } }, e.currentTarget, withPick('by'));
+  const text = found ? tr('panel.pick_prompt_date', { date: numericDate(found, { weekday: true, compact: true, now: new Date(today + 'T12:00:00') }) }) : tr('panel.pick_prompt');
+  return h('div.date-pick', null, h('span.date-pick-text.small', { text, title: t.dateHint?.evidence ? tr('panel.mail_date_evidence', { text: t.dateHint.evidence }) : undefined }),
+    h('div.date-pick-actions', null,
+      h('button.ghost.small', { type: 'button', text: tr('panel.pick_on'), onclick: pickOn }),
+      h('button.ghost.small', { type: 'button', text: tr('panel.pick_by'), onclick: pickBy }),
+      h('button.ghost.small', { type: 'button', text: tr('panel.pick_none'), onclick: () => save({ datePick: 'none' }) })));
 }
 
 function todoListKids() {
@@ -2104,10 +2123,12 @@ function todoRow(t, i = 0, n = 1) {
   h('div.todo-content', null,
   h('span.t', null, isDoing(t) ? h('span.doing', { text: tr('panel.doing_prefix'), title: t.progress ? tr('panel.progress_title', { text: t.progress }) : tr('panel.doing_manual') }) : null, t.title),
   h('div.todo-meta', null,
+  t.dateHint?.role === 'attendee' ? h('span.todo-attend.small', { text: tr('panel.attend_chip'), title: tr('panel.attend_title') }) : null,
   t.source && t.source !== 'user' ? h('span.todo-source.muted.small', { text: todoSourceLabel(t) }) : null, // 직접 추가한 건(대부분) 칩 없이: 줄이 가볍게. 원본 칸엔 그대로
   projectChip(t),
   confirming ? null : todayButton(t),
-  confirming ? null : doingButton(t))),
+  confirming ? null : doingButton(t)),
+  t.dateHint?.needsPick && !confirming && !t.pending ? datePickBox(t) : null),
   confirming ? confirmBox('trash', () => trashTodo(t)) : todoMenu(t));
   return open ? h('div.todo-wrap', null, row, todoDetailView(t)) : row;
 }

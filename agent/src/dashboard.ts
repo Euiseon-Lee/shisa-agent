@@ -40,6 +40,7 @@ export type DashRule = { id: string; text: string; summary: string; enabled: boo
 export type DashTodo = import('./todo-event-date.ts').EventDates & {
   reminder?:Todo['reminder'];
   schedule?: Todo["schedule"]; seriesId?: string; repeatOn?: string; // 쉬는 날이라 옮긴 반복 회차의 원래 날짜
+  dateHint?: Todo["dateHint"]; // 메일에서 판별한 날짜·종류·역할(확인 필요, 참석만, 근거)
   scheduledDate?: string;
   id: string; title: string; source: string; link?: string; priority: number; note?: string; userEdited: boolean;
   doneBy?: TodoDoneBy; autoReason?: string; autoEvidence?: string; // 자동 완료일 때 이유·근거 메시지 링크
@@ -101,7 +102,7 @@ function dashTodo(t: Todo): DashTodo {
     id: t.id, title: t.title, source: t.source, ...(t.link ? { link: t.link } : {}), priority: t.priority,
     ...(t.schedule ? {schedule:t.schedule} : {}), ...(t.seriesId ? {seriesId:t.seriesId} : {}),
     ...(Number.isFinite(t.scheduleSort) ? {scheduleSort:t.scheduleSort} : {}),
-    ...(t.scheduledDate ? { scheduledDate: t.scheduledDate } : {}), ...(t.repeatOn ? { repeatOn: t.repeatOn } : {}),
+    ...(t.scheduledDate ? { scheduledDate: t.scheduledDate } : {}), ...(t.repeatOn ? { repeatOn: t.repeatOn } : {}), ...(t.dateHint ? { dateHint: t.dateHint } : {}),
     ...(t.reminder ? {reminder:t.reminder} : {}),
     ...(t.eventDate ? {eventDate:t.eventDate, responseDueDate:t.responseDueDate, recommendedDate:t.recommendedDate, dateKind:t.dateKind} : {}),
     ...(t.note ? { note: t.note } : {}), userEdited: !!t.userEdited?.some((f) => f !== "status"), // 상태만 바꾼 건 표시 안 함

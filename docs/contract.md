@@ -276,6 +276,8 @@ type Bubble = {
 - 월 반복(요일 기준)은 `{ mode: "repeat", start, end, frequency: "monthly", monthWeek: 2, monthWeekday: 2 }`(둘째 주 화요일). `monthWeek`는 1~4 또는 -1(마지막 주), `monthWeekday`는 0(일)~6(토). N번째는 그달 1~7일이 첫째 주, 8~14일이 둘째 주…이고, 마지막 주는 그달의 마지막 그 요일이다. 다섯째 주는 받지 않는다. `monthDay`와 `monthWeek`·`monthWeekday`는 함께 쓰지 않는다.
 - 연 반복은 `frequency: "yearly"`에 `yearMonth`(1~12월)를 더하고, 월 반복과 같은 두 기준 중 하나를 쓴다. 예: `{ frequency: "yearly", yearMonth: 3, monthDay: 15 }`(매년 3월 15일), `{ frequency: "yearly", yearMonth: 5, monthWeek: 2, monthWeekday: 0 }`(매년 5월 둘째 주 일요일). 날짜가 없는 해(2월 29일)는 그달 말일에 생성하고, 이번 회차 날에는 다음 해 회차도 있도록 400일 앞까지 미리 만든다.
 - 반복 회차가 쉬는 날(근무 요일이 아닌 날, 공휴일, 설정한 쉬는 날)이면 앞 근무일에 생성하고 할 일에 원래 날짜 `repeatOn`을 함께 준다. 요일을 직접 고른 규칙의 비근무 요일(매주 토요일 등)은 옮기지 않는다. 쉬는 날 설정이 바뀌면 아직 손대지 않은 앞으로의 회차를 다시 옮긴다.
+- 메일에서 자동으로 등록된 할 일은 `dateHint?: {kind: on|by|none, role: owner|attendee, sure, date?, evidence?, deadline?, needsPick?}`를 가진다. 판별이 확실하고 오늘 이후 날짜면 `on`은 그날 하루(`scheduledDate`), `by`는 기간(등록한 날 ~ 마감일, `deadline: true`)으로 저장한다. 참석만(`attendee`)은 우선순위 3. 내 일인데 날짜를 모르거나 애매하거나 지난 날짜면 날짜 없이 `needsPick: true`. 새로 생기는 할 일에만 적용한다(docs/design/mail-todo-dates.md).
+- `POST /todos/:id`의 `datePick: on|by|none`: 확인 필요 할 일에서 고른 종류. `needsPick`을 풀고 `kind`를 바꾸며, `by`면 `deadline: true`. 날짜(`schedule`, `scheduledDate`)와 같이 보내거나 혼자 보낸다(혼자면 사용자가 고친 것으로 치지 않음). 날짜를 직접 바꿔도 `needsPick`은 풀린다. 확인 필요인 동안은 초대 메일 추정 날짜를 붙이지 않는다.
 
 할 일 순서는 우선순위 묶음 안에서 `sort`(작을수록 위, 없으면 만든 순서로 맨 아래)를 따른다. 패널에서 끌거나 키보드로 옮기면 그 묶음을 0부터 다시 매긴다. 브리핑·규칙·「오늘」·되살리기로 우선순위가 바뀐 할 일은 새 묶음 맨 아래로 가고, 다른 줄의 순서는 그대로다. 새로 생긴 할 일도 맨 아래다.
 
@@ -322,6 +324,8 @@ type Bubble = {
 - 채팅·브리핑의 `plan_ops`: `add(title)`은 P1 할 일을 만들고, `add(id)`는 그 할 일을 P1로 올리고, `remove`는 P2로 내립니다. 「오늘 할 일에 넣어 줘」는 P1, 「오늘은 빼 줘」는 P2입니다. 브리핑·채팅은 오늘 안에 해야 하는 것만 P1로 넣습니다.
 - 옮기기(한 번만): 예전에 날짜로 골라 둔 오늘 할 일(`todos.plan_day`가 오늘이나 앞날인 열린 할 일, 오늘 끝낸 것 포함)은 데몬이 켜질 때 P1로 옮기고 `daily_plan_flags`에 `today-is-p1`을 남깁니다. 다시 켜도 또 옮기지 않습니다. `plan_day` 열은 지우지 않고 더 쓰지도 않습니다. 더 예전 `daily_plan` 표의 오늘·앞날 줄도 P1 할 일로 옮깁니다. 예전 `POST /today` 표 저장은 없습니다.
 - 알림: 설정 `todayReminder: { mode: "auto" | "off", everyHours, times: ["HH:MM"] }` (`PUT /settings`, 바로 반영). 기본은 영업일 아침 첫 실행 때 한 번입니다. 모델 없이 정해진 말로 알립니다.
+- 마감 알림: `todayReminder.deadline3`·`deadline1`·`deadline0`(기본 `true`). `dateHint.deadline`인 열린 할 일의 마감일(기간이면 종료일)을 기준으로, 영업일(근무 요일, 공휴일과 쉬는 날 제외)의 근무 시간 안 첫 확인 때 한 번 알린다. 마감일이 쉬는 날이면 앞 영업일을 기준일로 삼는다(`work-hours.ts` `deadlineAlertDays`). 같은 날 여러 개면 한 말풍선, 업무 시작 요약과 같은 확인이면 그 말풍선에 붙인다. 기록은 `task_reminder_claims`의 `deadline:<id>:<마감일>:<3|1|0>`.
+- 할 일 규칙 효과 `attendee: true`: 메일 할 일을 참석만 하는 일로 본다(우선순위를 따로 주지 않으면 3, 확인 필요 안 띄움). 규칙을 만들 때 맞는 기존 메일 할 일도 참석자로 바꾸고 확인 필요를 푼다. 출근 인사에는 확인 필요 할 일 수를 한 줄 덧붙인다(`todayReminder.mode`가 `off`면 붙이지 않음).
 
 ### 집중하기
 
