@@ -57,11 +57,16 @@ export function parsePatch(body: Record<string, unknown>): Result<TodoPatch> {
     if (d !== null && (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d) || !Number.isFinite(Date.parse(d)) || new Date(d).toISOString().slice(0,10) !== d)) return fail('scheduledDate must be a valid YYYY-MM-DD or null');
     out.scheduledDate = d as string | null;
   }
+  // 「이번만 건너뛰기」(true)와 되돌리기(false). 반복 회차에만, 다른 필드 없이
+  if (body.skip !== undefined) {
+    if (typeof body.skip !== 'boolean' || Object.keys(body).length !== 1) return fail('skip must be a standalone boolean patch');
+    out.skip = body.skip;
+  }
   if (body.irrelevant !== undefined) {
     if (typeof body.irrelevant !== 'boolean' || Object.keys(body).length !== 1) return fail('irrelevant must be a standalone boolean patch');
     out.irrelevant = body.irrelevant;
   }
-  for (const k of Object.keys(body)) if (!["title", "priority", "link", "note", "status", "description", "doing", "today", "projectId", "scheduledDate", "schedule", "stopRepeat", "irrelevant", "reminder", "datePick"].includes(k)) return fail(`unknown field: ${k}`);
+  for (const k of Object.keys(body)) if (!["title", "priority", "link", "note", "status", "description", "doing", "today", "projectId", "scheduledDate", "schedule", "stopRepeat", "irrelevant", "reminder", "datePick", "skip"].includes(k)) return fail(`unknown field: ${k}`);
   if (body.title !== undefined) { const r = cleanTitle(body.title); if (!r.ok) return r; out.title = r.value; }
   if (body.priority !== undefined) { const r = cleanPriority(body.priority); if (!r.ok) return r; out.priority = r.value; }
   if (body.link !== undefined) { const r = cleanLink(body.link); if (!r.ok) return r; out.link = r.value; }

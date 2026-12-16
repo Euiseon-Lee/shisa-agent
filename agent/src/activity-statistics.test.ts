@@ -40,3 +40,14 @@ test('tracking migration is idempotent and state transitions close intervals',()
  s.db.exec("DELETE FROM todos WHERE id='x'");
  assert.equal(s.db.prepare('SELECT count(*) n FROM todo_work_intervals').get()!.n,0);s.db.close();
 });
+test('건너뛴 반복 회차도 그동안 진행한 시간은 통계에 남는다',()=>{
+ const s=new Store(':memory:');new Focus(s);
+ s.db.prepare("INSERT INTO todos(id,title,source,created,status,doing,scheduled_date) VALUES('a','경비청구','user',?,'open',1,'2026-11-18')").run(new Date(at(17)).toISOString());
+ s.db.prepare('UPDATE todo_work_intervals SET started=? WHERE todo_id=?').run(at(17,9),'a');
+ s.db.prepare("UPDATE todos SET status='skipped',doing=NULL WHERE id='a'").run();
+ s.db.prepare('UPDATE todo_work_intervals SET ended=? WHERE todo_id=?').run(at(17,10),'a');
+ const r=activityStatistics(s.db,'2026-11-17','2026-11-17',at(18,15));
+ assert.deepEqual(r.days[0].doing.map(t=>t.id),['a']);
+ assert.deepEqual(r.days[0].completed,[],'완료로는 세지 않는다');
+ s.db.close();
+});

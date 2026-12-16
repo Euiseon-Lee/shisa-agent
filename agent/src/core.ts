@@ -993,6 +993,12 @@ ${meetingsContext(this.store)}`,
       if (result) this.changed();
       return result;
     }
+    // 반복 회차 건너뛰기: 학습 신호 없이 바로
+    if (patch.skip !== undefined) {
+      const result = this.store.editTodo(id, patch);
+      if (result) this.changed();
+      return result;
+    }
     const before = this.store.getTodo(id);
     if (!before) return undefined;
     const after = this.store.editTodo(id, patch)!;

@@ -31,7 +31,7 @@ export function activityStatistics(db: DatabaseSync, from:string, to:string, now
   const first=startOf(from), end=nextDay(startOf(to));
   const rows=db.prepare('SELECT start,end,open FROM focus_spans WHERE start < ? AND (end > ? OR open=1)').all(end,first) as any[];
   const done=db.prepare("SELECT id,title,done_at FROM todos WHERE status='done' AND julianday(done_at)>=julianday(?) AND julianday(done_at)<julianday(?) ORDER BY done_at").all(new Date(first).toISOString(),new Date(Math.min(end,now+1)).toISOString()) as any[];
-  const work=db.prepare("SELECT w.todo_id AS id,t.title,w.started,w.ended FROM todo_work_intervals w JOIN todos t ON t.id=w.todo_id WHERE t.status IN ('open','done') AND w.started < ? AND (w.ended > ? OR w.ended IS NULL) ORDER BY w.started,t.id").all(end,first) as any[];
+  const work=db.prepare("SELECT w.todo_id AS id,t.title,w.started,w.ended FROM todo_work_intervals w JOIN todos t ON t.id=w.todo_id WHERE t.status IN ('open','done','skipped') AND w.started < ? AND (w.ended > ? OR w.ended IS NULL) ORDER BY w.started,t.id").all(end,first) as any[];
   const days=[];
   for(let a=first;a<end;a=nextDay(a)) {
     const date=dateKey(a), d=new Date(a), noon=new Date(d.getFullYear(),d.getMonth(),d.getDate(),12).getTime(), z=nextDay(a);

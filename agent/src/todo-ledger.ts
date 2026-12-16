@@ -6,7 +6,7 @@ export const MEMORY_DAYS = 14;
 const LIFE: LedgerAction[] = ["added", "done", "reopened", "trashed", "restored", "purged"];
 
 const ACTION_KO: Record<LedgerAction, string> = {
-  added: "추가", edited: "수정", done: "완료", reopened: "다시 엶", trashed: "휴지통", restored: "되살림", purged: "영구 삭제",
+  added: "추가", edited: "수정", done: "완료", skipped: "건너뜀", reopened: "다시 엶", trashed: "휴지통", restored: "되살림", purged: "영구 삭제",
   progress: "진행", blocked: "되살리기 막음", merged: "합침",
 };
 const BY_KO: Record<TodoActor, string> = { user: "사용자", briefing: "브리핑", rule: "규칙", auto: "자동" };

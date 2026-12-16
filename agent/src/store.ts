@@ -18,7 +18,7 @@ export type Todo = EventDates & {
   reminder?: TodoReminder;
   id: string; title: string; source: string; link?: string; priority: number; status: string; created: string;
   schedule?: TodoSchedule; seriesId?: string; repeatOn?: string;
-  scheduleSort?: number; scheduledDate?: string; doneAt?: string; irrelevantAt?: string;
+  scheduleSort?: number; scheduledDate?: string; doneAt?: string; irrelevantAt?: string; skippedAt?: string;
   note?: string; updated?: string; userEdited?: TodoField[]; // 사용자가 직접 고친 필드 — 브리핑이 덮어쓰지 않는다
   doneBy?: TodoDoneBy;          // 끝낸 주체(열린 할 일엔 없음)
   autoReason?: string;          // 자동 완료 이유(한 줄)
@@ -43,7 +43,7 @@ export type TodoSource = {
 export type TodoDoneBy = "user" | "auto" | "briefing";
 // 할 일 일지(일별 기록): 누가 무엇을 했나. 브리핑·진행 확인이 "사용자가 지운 일"을 기억하는 근거
 export type TodoActor = "user" | "briefing" | "rule" | "auto";
-export type LedgerAction = "added" | "edited" | "done" | "reopened" | "trashed" | "restored" | "purged" | "progress" | "blocked" | "merged";
+export type LedgerAction = "added" | "edited" | "done" | "skipped" | "reopened" | "trashed" | "restored" | "purged" | "progress" | "blocked" | "merged";
 export type LedgerEntry = { n: number; day: string; at: string; todoId: string; title: string; action: LedgerAction; by: TodoActor; detail?: string };
 export type UpsertResult = "added" | "updated" | "skipped" | "merged" | "blocked";
 export const LEDGER_KEEP_DAYS = 90;
@@ -56,7 +56,7 @@ export type AutoEvidence = { ids: string[]; permalink?: string };
 export type TodoField = "title" | "priority" | "link" | "note" | "status" | "description";
 // today: 오늘 할 일 = 우선순위 1(오늘 반드시). true·날짜 글 = 오늘 할 일에 넣기(P1), false·null = 빼기(P1 이면 P2 이번 주로, 할 일은 그대로)
 // projectId: 직접 만든 프로젝트에 묶기(id)·빼기(null). 사용자 필드(userEdited)로 치지 않는다
-export type TodoPatch = { datePick?: "on" | "by" | "none"; reminder?: TodoReminder | null; schedule?: TodoSchedule | null; stopRepeat?: boolean; scheduledDate?: string | null; irrelevant?: boolean; title?: string; priority?: number; link?: string | null; note?: string | null; status?: "open" | "done"; description?: string | null; doing?: boolean | null; today?: boolean | string | null; projectId?: string | null };
+export type TodoPatch = { skip?: boolean; datePick?: "on" | "by" | "none"; reminder?: TodoReminder | null; schedule?: TodoSchedule | null; stopRepeat?: boolean; scheduledDate?: string | null; irrelevant?: boolean; title?: string; priority?: number; link?: string | null; note?: string | null; status?: "open" | "done"; description?: string | null; doing?: boolean | null; today?: boolean | string | null; projectId?: string | null };
 // 휴지통에 든 할 일(패널 '휴지통' 그룹). priority·status는 옮기기 전 것
 export type TrashedTodo = Todo & { trashedAt: string; prevStatus: string };
 export const TRASH_KEEP_DAYS = 30; // 휴지통에 이보다 오래 있으면 영구 삭제
@@ -136,6 +136,7 @@ function todoRow(r: any): Todo {
     ...invitationDates({title:r.title,description:r.description,note:r.note,created:r.created,scheduledDate:r.scheduled_date,schedule:r.schedule,dateManual:!!r.date_manual || !!parseDateHint(r.date_hint)}), // 메일 판별(date_hint)이 있으면 초대 메일 추정 날짜를 붙이지 않는다(확인 필요, 날짜 없이 두기 포함)
     ...(r.done_at ? { doneAt: r.done_at } : {}),
     ...(r.irrelevant_at ? { irrelevantAt: r.irrelevant_at } : {}),
+    ...(r.status === "skipped" && r.skipped_at ? { skippedAt: r.skipped_at } : {}),
     ...(r.note ? { note: r.note } : {}), ...(r.updated ? { updated: r.updated } : {}), userEdited: edited,
     ...(done && r.done_by ? { doneBy: r.done_by } : {}),
     ...(done && r.done_by === "auto" && r.auto_reason ? { autoReason: r.auto_reason } : {}),
@@ -192,6 +193,7 @@ export class Store {
       ["plan_day", "TEXT"], // 예전 오늘 할 일로 고른 날(KST). 지금은 P1 이 오늘 할 일이라 읽기 호환만(daily-plan.ts 가 한 번 옮긴다)
       ["project_id", "TEXT"], // 묶인 직접 만든 프로젝트(manual-projects.ts)
       ["project_order", "INTEGER"], // 그 프로젝트 안 순서(manual-projects.ts reorder)
+      ["skipped_at", "TEXT"], // 반복 회차 「이번만 건너뛰기」 한 때(status 'skipped')
     ];
     for (const [name, type] of add) if (!cols.has(name)) this.db.exec(`ALTER TABLE todos ADD COLUMN ${name} ${type}`);
     this.db.exec("CREATE TABLE IF NOT EXISTS todo_series (id TEXT PRIMARY KEY, template TEXT NOT NULL, schedule TEXT NOT NULL, cursor TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1)");
@@ -452,17 +454,19 @@ export class Store {
   // Durable cursor prevents recreation after completion, exclusion or permanent deletion.
   // Weekly: two weeks ahead. Monthly: 35 days ahead, yearly: 400 days (a year plus a moved-holiday margin), so the next occurrence exists and is editable
   // (an Nth-weekday rule can be 35 days apart, e.g. first Monday Jan 1 → Feb 5).
-  materializeRepeats(day = kstDay(now()), seriesId?: string) {
+  // atLeast: 이 날까지는 만든다(건너뛴 뒤 다음 회차, 원장 규칙을 바꾼 뒤 첫 회차)
+  materializeRepeats(day = kstDay(now()), seriesId?: string, atLeast?: string) {
     this.db.exec('SAVEPOINT repeat_materialize');
     try {
       for(const row of this.db.prepare('SELECT * FROM todo_series WHERE active = 1 AND (? IS NULL OR id = ?)').all(seriesId ?? null, seriesId ?? null) as any[]) {
         const schedule = JSON.parse(row.schedule) as TodoSchedule;
         const template = JSON.parse(row.template);
         const horizon = addScheduleDays(day > schedule.start ? day : schedule.start,schedule.frequency === 'yearly' ? 400 : schedule.frequency === 'monthly' ? 35 : 14);
-        const until = schedule.end < horizon ? schedule.end : horizon;
+        const reach = atLeast && atLeast > horizon ? atLeast : horizon;
+        const until = schedule.end < reach ? schedule.end : reach;
         let date = row.cursor;
         let scanned=0;
-        while(date <= until && scanned++ < 366) {
+        while(date <= until && scanned++ < 800) {
           if(!template.skipDates?.includes(date) && scheduleMatchesDay(schedule,date)) {
             // 쉬는 날이면 앞 근무일로. 옮긴 날에 이 반복 회차가 이미 있으면(평일 반복의 공휴일 등) 만들지 않는다
             const target=this.repeatTarget(schedule,date);
@@ -642,6 +646,7 @@ export class Store {
     return this.getTodo(id);
   }
   private editTodoFields(id: string, patch: TodoPatch): Todo | undefined {
+    if (patch.skip !== undefined) return this.skipOccurrence(id, patch.skip);
     if(patch.reminder !== undefined) parseTodoReminder(patch.reminder);
     if (patch.schedule !== undefined) {
       const schedule = parseSchedule(patch.schedule);
@@ -733,6 +738,34 @@ export class Store {
     if (fields.length) this.log(id, title, "edited", "user", fields.join(","));
     if (patch.projectId !== undefined && (patch.projectId || undefined) !== cur.projectId) this.log(id, title, "edited", "user", patch.projectId ? `프로젝트 ${patch.projectId}` : "프로젝트 뺌");
     return this.getTodo(id);
+  }
+
+  // 「이번만 건너뛰기」: 반복 회차를 건너뜀(status 'skipped')으로. 완료가 아니라 완료 기록, 통계, 알림에서 모두 빠진다.
+  // 같은 날 회차는 다시 생기지 않고(materializeRepeats 는 상태와 상관없이 있는 날짜를 건너뛴다), 다음 회차가 아직 없으면 바로 만든다. false 는 되돌리기
+  private skipOccurrence(id: string, on: boolean): Todo | undefined {
+    const r = this.db.prepare('SELECT * FROM todos WHERE id = ? AND trashed_at IS NULL').get(id) as any;
+    if (!r?.series_id || r.status !== (on ? 'open' : 'skipped')) return undefined;
+    const at = now();
+    if (on) {
+      this.db.prepare("UPDATE todos SET status = 'skipped', skipped_at = ?, doing = NULL, updated = ? WHERE id = ?").run(at, at, id);
+      this.log(id, r.title, 'skipped', 'user', r.scheduled_date ?? undefined);
+      this.ensureNextOccurrence(r.series_id);
+    } else {
+      this.db.prepare("UPDATE todos SET status = 'open', skipped_at = NULL, updated = ? WHERE id = ?").run(at, id);
+      this.log(id, r.title, 'reopened', 'user', '건너뛰기 되돌림');
+    }
+    return todoRow(this.db.prepare('SELECT * FROM todos WHERE id = ?').get(id));
+  }
+  // 반복은 다음 회차가 늘 있어 미리 고칠 수 있게 한다. 건너뛰어 오늘 이후 열린 회차가 없으면 규칙상 다음 날짜까지 만든다
+  private ensureNextOccurrence(seriesId: string) {
+    const today = kstDay(now());
+    if (this.db.prepare("SELECT 1 FROM todos WHERE series_id = ? AND status = 'open' AND trashed_at IS NULL AND scheduled_date >= ? LIMIT 1").get(seriesId, today)) return;
+    const row = this.db.prepare('SELECT * FROM todo_series WHERE id = ? AND active = 1').get(seriesId) as any;
+    if (!row) return;
+    const schedule = JSON.parse(row.schedule) as TodoSchedule, skip: string[] = JSON.parse(row.template).skipDates ?? [];
+    let d: string = row.cursor > today ? row.cursor : today, n = 0;
+    while (d <= schedule.end && n++ < 800 && (skip.includes(d) || !scheduleMatchesDay(schedule, d))) d = addScheduleDays(d, 1);
+    if (d <= schedule.end && n <= 800) this.materializeRepeats(today, seriesId, d);
   }
 
   // 영구 삭제(옛 경로·휴지통 비우기용): 행은 지우고 묘비를 남겨 브리핑이 같은 id를 다시 올리지 못하게
