@@ -1494,7 +1494,7 @@ function todayButton(t) {
   });
 }
 
-// opts.modes: 고를 수 있는 방식. 반복 회차는 「하루」만(그 회차 날짜만 옮긴다)
+// opts.modes: 고를 수 있는 방식. 반복 회차는 「하루」만(그 회차 날짜만 옮긴다), 「반복 일정 수정」의 규칙 바꾸기는 「반복」만
 function openDatePicker(t, trigger, onSave, opts = {}) {
   const day = localDay();
   const plus = (d,n) => { const x=new Date(d+'T12:00:00'); x.setDate(x.getDate()+n); return localDay(x); };
@@ -1604,8 +1604,9 @@ function openDatePicker(t, trigger, onSave, opts = {}) {
     if(onSave){onSave(patch);return;}
     mutate({kind:'edit',id:t.id,patch},()=>cy.todoEdit(t.id,patch),'날짜를 변경하지 못했어요',()=>loadSoon());
   };
-  const dialog=h('dialog.todo-date-dialog',{'aria-label':pt("personal.예정일 선택"),oncancel:e=>{e.preventDefault();close();}},
-    h('h3',{text:pt("personal.예정일 선택")}),tabs,single,repeat,range,note,
+  const heading=opts.title||pt("personal.예정일 선택");
+  const dialog=h('dialog.todo-date-dialog',{'aria-label':heading,oncancel:e=>{e.preventDefault();close();}},
+    h('h3',{text:heading}),tabs,single,repeat,range,note,
     occurrence?h('p.schedule-note',{text:tr('panel.occ_only')+' '+tr('panel.occ_series_hint')}):null,
     error,h('div.date-footer',null,none,h('button.ghost',{type:'button',text:pt("personal.취소"),onclick:close}),h('button.primary',{type:'button',text:pt("personal.적용"),onclick:save})));
   draw();document.body.append(dialog);dialog.showModal();
@@ -1726,18 +1727,82 @@ function scheduledGroup(g) {
 
 function recurringRow(t) {
   const menu = ui.menuButton('row-more', {label:'반복 일정 메뉴',title:tr('panel.repeat_manage'),size:'s',items:()=>[
-    ...(t.canEdit ? [{label:'일정 변경',onSelect:()=>openDatePicker(t,null,undefined,{modes:['once','range','repeat']})}] : []),
-    ...(t.canStop ? [{label:'반복 종료',onSelect:()=>{
+    {label:tr('panel.series_edit'),iconImage:'assets/todo-menu/repeat.svg',onSelect:()=>openSeriesEditor(t)},
+    {label:tr('panel.series_stop'),iconImage:'assets/todo-menu/repeat-stop.svg',onSelect:()=>{
       if(!confirm('앞으로의 반복 생성을 종료할까요? 이미 생성된 할 일과 완료 기록은 유지됩니다.'))return;
-      mutate({kind:'edit',id:t.id,patch:{stopRepeat:true}},()=>cy.todoEdit(t.id,{stopRepeat:true}),'반복을 종료하지 못했어요',()=>loadSoon());
-    }}] : [])
+      const id=t.seriesId||t.id;
+      mutate({kind:'edit',id:t.id,patch:{stopRepeat:true}},()=>cy.todoEdit(id,{stopRepeat:true}),'반복을 종료하지 못했어요',()=>loadSoon());
+    }}
   ]});
   return h('div.recurring-row',null,h('span.recurring-icon',{'aria-hidden':'true'}),
     h('div.recurring-content',null,h('span.recurring-title',{text:t.title}),
       h('span.recurring-summary',{text:recurrenceSummary(t,vm.today?.date || localDay())})),
-    t.canEdit || t.canStop ? menu : null);
+    menu);
 }
 
+// 「반복 일정 수정」: 원장(앞으로의 회차)의 제목, 우선순위, 메모, 링크, 반복 규칙, 알림. 건너뛴 회차 되돌리기
+function openSeriesEditor(t) {
+  const tpl = t.template || { title: t.title, priority: 2 };
+  const id = t.seriesId || t.id;
+  let schedule = t.schedule, ruleChanged = false;
+  const title = h('input', { type: 'text', value: tpl.title || t.title, maxlength: '300', 'aria-label': tr('panel.series_title') });
+  const priority = h('select', { 'aria-label': tr('panel.series_priority') }, ...[1, 2, 3, 4].map(p => h('option', { value: String(p), text: priorityLabel(p) })));
+  priority.value = String(tpl.priority || 2);
+  const note = h('textarea', { rows: '2', 'aria-label': tr('panel.series_note') }); note.value = tpl.note || '';
+  const link = h('input', { type: 'text', value: tpl.link || '', placeholder: 'https://', 'aria-label': tr('panel.series_link') });
+  const ruleText = h('span.series-rule-text', { text: recurrenceSummary({ ...t, schedule }, vm.today?.date || localDay()) });
+  const ruleButton = h('button.ghost.small', { type: 'button', text: tr('panel.series_rule_change'), onclick: () => {
+    openDatePicker({ schedule, scheduledDate: t.nextDate || schedule?.start }, ruleButton, (p) => {
+      schedule = p.schedule; ruleChanged = true;
+      ruleText.textContent = recurrenceSummary({ ...t, schedule, nextDate: p.scheduledDate }, vm.today?.date || localDay());
+    }, { modes: ['repeat'], title: tr('panel.series_rule') });
+  } });
+  const remOn = h('input', { type: 'checkbox', checked: !!tpl.reminder });
+  const remOffset = h('select', { 'aria-label': tr('panel.task_reminder') }, h('option', { value: '0', text: tr('panel.task_reminder_today') }), h('option', { value: '1', text: tr('panel.task_reminder_before') }));
+  remOffset.value = String(tpl.reminder?.daysBefore ?? 0);
+  const remTime = h('input', { type: 'time', value: tpl.reminder?.time || '09:00', 'aria-label': tr('panel.task_reminder_time') });
+  const syncRem = () => { remOffset.disabled = remTime.disabled = !remOn.checked; };
+  remOn.addEventListener('change', syncRem); syncRem();
+  const error = h('p.date-error', { role: 'alert' });
+  const close = () => { dialog.close(); dialog.remove(); };
+  const skipped = Array.isArray(t.skipped) ? t.skipped : [];
+  const skippedBox = skipped.length ? h('div.series-skipped', null, h('div.schedule-label', { text: tr('panel.series_skipped') }),
+    ...skipped.map(s => { const row = h('div.series-skipped-row', null, h('span', { text: s.date.slice(5).replace('-', '/') }),
+      h('button.ghost.small', { type: 'button', text: tr('panel.series_restore'), onclick: async (e) => {
+        e.currentTarget.disabled = true;
+        const r = await cy.todoEdit(s.id, { skip: false }).catch(() => null);
+        if (r?.ok) { row.remove(); loadSoon(); } else { error.textContent = tr('panel.skip_undo_failed'); e.currentTarget.disabled = false; }
+      } })); return row; })) : null;
+  const save = async () => {
+    const series = {};
+    const nt = title.value.trim();
+    if (!nt) { error.textContent = tr('panel.series_title'); title.focus(); return; }
+    if (nt !== (tpl.title || t.title)) series.title = nt;
+    if (Number(priority.value) !== (tpl.priority || 2)) series.priority = Number(priority.value);
+    const nn = note.value.trim(), nl = link.value.trim();
+    if (nn !== (tpl.note || '')) series.note = nn || null;
+    if (nl !== (tpl.link || '')) series.link = nl || null;
+    if (remOn.checked && !/^([01]\d|2[0-3]):[0-5]\d$/.test(remTime.value)) { error.textContent = tr('panel.task_reminder_bad_time'); return; }
+    const rem = remOn.checked ? { time: remTime.value, daysBefore: Number(remOffset.value) } : null;
+    if (JSON.stringify(rem) !== JSON.stringify(tpl.reminder ? { time: tpl.reminder.time, daysBefore: tpl.reminder.daysBefore } : null)) series.reminder = rem;
+    if (ruleChanged) series.schedule = schedule;
+    if (!Object.keys(series).length) { close(); return; }
+    saveButton.disabled = true;
+    const r = await cy.todoEdit(id, { series }).catch(() => null);
+    if (!r?.ok) { error.textContent = tr('panel.series_failed') + ': ' + why(r); saveButton.disabled = false; return; }
+    close(); loadSoon();
+  };
+  const saveButton = h('button.primary', { type: 'button', text: pt('personal.적용'), onclick: save });
+  const field = (label, el) => h('label.series-field', null, h('span', { text: label }), el);
+  const dialog = h('dialog.todo-date-dialog.series-dialog', { 'aria-label': tr('panel.series_edit'), oncancel: e => { e.preventDefault(); close(); } },
+    h('h3', { text: tr('panel.series_edit') }), h('p.schedule-note', { text: tr('panel.series_scope') }),
+    field(tr('panel.series_title'), title), field(tr('panel.series_priority'), priority), field(tr('panel.series_note'), note), field(tr('panel.series_link'), link),
+    h('div.series-field', null, h('span', { text: tr('panel.series_rule') }), h('div.series-rule', null, ruleText, ruleButton)),
+    h('div.series-field', null, h('span', { text: tr('panel.series_reminder') }), h('div', null, h('label', null, remOn, tr('panel.series_reminder_on')), h('div.schedule-dates', null, remOffset, remTime))),
+    skippedBox, error,
+    h('div.date-footer', null, h('button.ghost', { type: 'button', text: pt('personal.취소'), onclick: close }), saveButton));
+  document.body.append(dialog); dialog.showModal(); title.focus();
+}
 
 function trashButton(t) {
   const b = h('button.ghost.row-trash', { type: 'button', title: tr('panel.trash_btn_title'), 'aria-label': tr('panel.trash_btn_aria', { title: t.title }), disabled: t.pending, onclick: () => askTrash(t) });

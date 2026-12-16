@@ -2104,3 +2104,14 @@ th, th[class], .md th, .briefing-tasks th { text-align: center !important; }
 /* 안내 줄의 한 번 누르는 버튼(「되돌리기」) */
 .result:has(> .result-action) { display:flex; align-items:center; gap:8px; }
 .result > .result-action { flex:none; }
+/* 「반복 일정 수정」 창 */
+.series-dialog { width: min(420px, calc(100vw - 32px)); }
+.series-dialog .series-field { display:grid; gap:6px; margin-top:12px; font-size:12px; color:var(--muted); }
+.series-dialog .series-field > :not(span) { color:var(--fg); }
+.series-dialog textarea { width:100%; box-sizing:border-box; padding:10px; font:inherit; font-size:14px; border:1px solid var(--line); border-radius:7px; background:transparent; color:var(--fg); resize:vertical; }
+.series-dialog input[type=text] { height:40px; font-size:14px; border:1px solid var(--line); border-radius:7px; background:transparent; color:var(--fg); }
+.series-dialog .series-rule { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:14px; }
+.series-dialog .series-skipped { margin-top:14px; }
+.series-dialog .series-skipped-row { display:flex; align-items:center; justify-content:space-between; font-size:14px; padding:4px 0; }
+.series-dialog label:has(> input[type=checkbox]) { display:flex; align-items:center; gap:6px; margin-bottom:6px; }
+.series-dialog input[type=checkbox] { width:auto; }

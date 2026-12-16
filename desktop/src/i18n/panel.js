@@ -4,6 +4,8 @@ export default {
   ko: {
     skip_once:'이번만 건너뛰기',skip_done:'〈{title}〉 {date} 회차를 건너뛰었어요.',skip_undo:'되돌리기',skip_failed:'건너뛰지 못했어요',skip_undo_failed:'되돌리지 못했어요',
     occ_only:'이 회차만 바뀌어요.',occ_series_hint:'반복 전체는 「반복」에서 수정해요.',
+    series_edit:'반복 일정 수정',series_scope:'앞으로의 회차에 적용돼요. 끝낸 회차, 건너뛴 회차, 따로 고친 회차는 그대로예요.',series_title:'제목',series_priority:'우선순위',series_note:'메모',series_link:'링크',
+    series_rule:'반복 규칙',series_rule_change:'바꾸기',series_reminder:'알림',series_reminder_on:'매 회차 알림 받기',series_skipped:'건너뛴 회차',series_restore:'되돌리기',series_failed:'반복 일정을 수정하지 못했어요',series_stop:'반복 종료',
     task_reminder:'알림 설정',task_reminder_on:'이 항목 알림 켜기',task_reminder_today:'예정일 당일',task_reminder_before:'예정일 전날',task_reminder_time:'알릴 시각',task_reminder_no_date:'날짜를 먼저 지정해 주세요.',task_reminder_bad_time:'알릴 시각을 입력해 주세요.',task_reminder_failed:'알림을 저장하지 못했어요.',task_reminder_series:'이 회차만 바뀌어요. 매번 받으려면 「반복」에서 설정해요.',task_reminder_hint:'지정한 날과 시각에 캐릭터가 알려 줍니다. 앱이 꺼져 있으면 알리지 않으며, 5분 이내에 실행하면 안내합니다. 전체 알림 끄기가 우선합니다.',
     window_controls: '창 제어', window_minimize: '최소화', window_maximize: '최대화', window_restore: '복원',
       task_manage:'할 일 관리', repeat_manage:'반복 일정 관리', date_repeat:'반복 일정',
@@ -536,6 +538,8 @@ export default {
   ja: {
     skip_once:'今回だけスキップ',skip_done:'〈{title}〉{date}の回をスキップしました。',skip_undo:'元に戻す',skip_failed:'スキップできませんでした',skip_undo_failed:'元に戻せませんでした',
     occ_only:'この回だけ変わります。',occ_series_hint:'繰り返し全体は「繰り返し」で編集します。',
+    series_edit:'繰り返し予定の編集',series_scope:'これからの回に適用されます。完了した回、スキップした回、個別に直した回はそのままです。',series_title:'タイトル',series_priority:'優先度',series_note:'メモ',series_link:'リンク',
+    series_rule:'繰り返しルール',series_rule_change:'変更',series_reminder:'通知',series_reminder_on:'毎回通知を受け取る',series_skipped:'スキップした回',series_restore:'元に戻す',series_failed:'繰り返し予定を編集できませんでした',series_stop:'繰り返し終了',
     task_reminder:'通知設定',task_reminder_on:'この項目の通知を有効にする',task_reminder_today:'予定日当日',task_reminder_before:'予定日前日',task_reminder_time:'通知時刻',task_reminder_no_date:'先に日付を設定してください。',task_reminder_bad_time:'通知時刻を入力してください。',task_reminder_failed:'通知を保存できませんでした。',task_reminder_series:'この回だけ変わります。毎回受け取るには「繰り返し」で設定してください。',task_reminder_hint:'指定日時にキャラクターが知らせます。アプリ終了中は通知せず、5分以内の起動なら案内します。通知の全体オフが優先されます。',
     window_controls: 'ウィンドウ操作', window_minimize: '最小化', window_maximize: '最大化', window_restore: '元に戻す',
       task_manage:'タスクを管理', repeat_manage:'繰り返し予定を管理', date_repeat:'繰り返し予定',
