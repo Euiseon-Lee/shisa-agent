@@ -54,9 +54,11 @@ export const kstDay = (iso: string | number | Date) => {
 };
 export type AutoEvidence = { ids: string[]; permalink?: string };
 export type TodoField = "title" | "priority" | "link" | "note" | "status" | "description";
+// 반복 원장 수정(「반복 일정 수정」): 앞으로의 회차에 적용한다
+export type SeriesPatch = { title?: string; priority?: number; note?: string | null; link?: string | null; reminder?: TodoReminder | null; schedule?: TodoSchedule };
 // today: 오늘 할 일 = 우선순위 1(오늘 반드시). true·날짜 글 = 오늘 할 일에 넣기(P1), false·null = 빼기(P1 이면 P2 이번 주로, 할 일은 그대로)
 // projectId: 직접 만든 프로젝트에 묶기(id)·빼기(null). 사용자 필드(userEdited)로 치지 않는다
-export type TodoPatch = { skip?: boolean; datePick?: "on" | "by" | "none"; reminder?: TodoReminder | null; schedule?: TodoSchedule | null; stopRepeat?: boolean; scheduledDate?: string | null; irrelevant?: boolean; title?: string; priority?: number; link?: string | null; note?: string | null; status?: "open" | "done"; description?: string | null; doing?: boolean | null; today?: boolean | string | null; projectId?: string | null };
+export type TodoPatch = { skip?: boolean; series?: SeriesPatch; datePick?: "on" | "by" | "none"; reminder?: TodoReminder | null; schedule?: TodoSchedule | null; stopRepeat?: boolean; scheduledDate?: string | null; irrelevant?: boolean; title?: string; priority?: number; link?: string | null; note?: string | null; status?: "open" | "done"; description?: string | null; doing?: boolean | null; today?: boolean | string | null; projectId?: string | null };
 // 휴지통에 든 할 일(패널 '휴지통' 그룹). priority·status는 옮기기 전 것
 export type TrashedTodo = Todo & { trashedAt: string; prevStatus: string };
 export const TRASH_KEEP_DAYS = 30; // 휴지통에 이보다 오래 있으면 영구 삭제
@@ -515,10 +517,15 @@ export class Store {
       const template = JSON.parse(row.template);
       const next = this.db.prepare("SELECT * FROM todos WHERE series_id = ? AND status = 'open' AND trashed_at IS NULL AND scheduled_date >= ? ORDER BY scheduled_date LIMIT 1").get(row.id,day) as any;
       const fallback = next || this.db.prepare("SELECT * FROM todos WHERE series_id = ? ORDER BY scheduled_date DESC LIMIT 1").get(row.id) as any;
+      // 「반복 일정 수정」 창: 원장 내용과 되돌릴 수 있는 건너뛴 회차(오늘 이후, 최근 30일)
+      const skipped = (this.db.prepare("SELECT id, scheduled_date FROM todos WHERE series_id = ? AND status = 'skipped' AND trashed_at IS NULL AND scheduled_date >= ? ORDER BY scheduled_date").all(row.id, addScheduleDays(day, -30)) as any[])
+        .map(r => ({ id: r.id as string, date: r.scheduled_date as string }));
       return [{id: fallback?.id ?? row.id, seriesId:row.id as string, title:template.title as string, schedule,
+        template: { title: template.title as string, priority: template.priority ?? 2, ...(template.note ? { note: template.note } : {}), ...(template.link ? { link: template.link } : {}), ...(template.reminder ? { reminder: template.reminder } : {}) },
+        skipped,
         ...(next ? {scheduledDate:next.scheduled_date as string} : {}),
         // Next actionable scheduled occurrence, including today; never the generation cursor.
-        ...(next ? {nextDate:next.scheduled_date as string} : {}), canEdit:!!next, canStop:!!fallback}];
+        ...(next ? {nextDate:next.scheduled_date as string} : {}), canEdit:true, canStop:true}];
     });
   }
 
@@ -646,6 +653,7 @@ export class Store {
     return this.getTodo(id);
   }
   private editTodoFields(id: string, patch: TodoPatch): Todo | undefined {
+    if (patch.series) return this.editSeries(id, patch.series);
     if (patch.skip !== undefined) return this.skipOccurrence(id, patch.skip);
     if(patch.reminder !== undefined) parseTodoReminder(patch.reminder);
     if (patch.schedule !== undefined) {
@@ -677,7 +685,7 @@ export class Store {
     if(patch.stopRepeat) {
       this.stopRepeating(id);
       // 휴지통·「관련없음」 항목에서 멈춰도 성공으로(그 행을 그대로 돌려준다)
-      if (Object.keys(patch).length === 1) { const row = this.db.prepare('SELECT * FROM todos WHERE id = ?').get(id); return row ? todoRow(row) : undefined; }
+      if (Object.keys(patch).length === 1) { const row = this.db.prepare('SELECT * FROM todos WHERE id = ?').get(id); return row ? todoRow(row) : id.startsWith('series:') ? this.seriesTodo(id) : undefined; }
     }
     if (patch.irrelevant !== undefined) return this.setIrrelevant(id, patch.irrelevant);
     const cur = this.getTodo(id);
@@ -740,6 +748,56 @@ export class Store {
     return this.getTodo(id);
   }
 
+  // 반복 원장(series:…). 다음 열린 회차, 없으면 마지막 회차, 그것도 없으면 원장 내용으로 만든 값
+  seriesTodo(seriesId: string): Todo | undefined {
+    const today = kstDay(now());
+    const r = this.db.prepare("SELECT * FROM todos WHERE series_id = ? AND status = 'open' AND trashed_at IS NULL AND scheduled_date >= ? ORDER BY scheduled_date LIMIT 1").get(seriesId, today)
+      ?? this.db.prepare("SELECT * FROM todos WHERE series_id = ? ORDER BY scheduled_date DESC LIMIT 1").get(seriesId);
+    if (r) return todoRow(r);
+    const s = this.db.prepare('SELECT * FROM todo_series WHERE id = ?').get(seriesId) as any;
+    if (!s) return undefined;
+    const t = JSON.parse(s.template);
+    return { id: seriesId, title: t.title, source: t.source ?? 'user', priority: t.priority ?? 2, status: 'open', created: '', seriesId, schedule: JSON.parse(s.schedule) };
+  }
+  // 「반복 일정 수정」: 원장 내용(제목, 우선순위, 메모, 링크, 알림)과 반복 규칙. 앞으로 생길 회차와, 오늘 이후의 손대지 않은 열린 회차에 적용한다.
+  // 끝낸 회차, 건너뛴 회차, 진행 중인 회차, 따로 고친 회차(user_edited), 지난 회차는 그대로 둔다. 회차 id 는 규칙을 바꿀 때만 바뀐다
+  private editSeries(id: string, p: SeriesPatch): Todo | undefined {
+    const seriesId = id.startsWith('series:') ? id : (this.db.prepare('SELECT series_id FROM todos WHERE id = ?').get(id) as any)?.series_id;
+    const row = seriesId ? this.db.prepare('SELECT * FROM todo_series WHERE id = ?').get(seriesId) as any : undefined;
+    if (!row) return undefined;
+    if (p.reminder) parseTodoReminder(p.reminder);
+    const schedule = p.schedule !== undefined ? parseSchedule(p.schedule) : undefined;
+    if (p.schedule !== undefined && schedule?.mode !== 'repeat') throw new Error('반복 일정만 바꿀 수 있습니다.');
+    const today = kstDay(now());
+    const untouched = "series_id = ? AND scheduled_date >= ? AND status = 'open' AND trashed_at IS NULL AND coalesce(doing,0) = 0 AND user_edited = '[]'";
+    const content = (['title', 'priority', 'note', 'link', 'reminder'] as const).filter(k => p[k] !== undefined);
+    const template = JSON.parse(row.template);
+    this.db.exec('SAVEPOINT series_edit');
+    try {
+      if (content.length) {
+        const next = { ...template };
+        for (const k of content) { if (p[k] === null) delete next[k]; else next[k] = p[k]; }
+        this.db.prepare('UPDATE todo_series SET template = ? WHERE id = ?').run(JSON.stringify(next), seriesId);
+        const sets: string[] = [], vals: (string | number | null)[] = [];
+        for (const k of content) { sets.push(k + ' = ?'); vals.push(k === 'reminder' ? (p.reminder ? JSON.stringify(p.reminder) : null) : (p[k] as string | number | null)); }
+        this.db.prepare('UPDATE todos SET ' + sets.join(', ') + ', updated = ? WHERE ' + untouched).run(...vals, now(), seriesId, today);
+      }
+      if (schedule) {
+        let first = today > schedule.start ? today : schedule.start;
+        while (first <= schedule.end && ((template.skipDates ?? []).includes(first) || !scheduleMatchesDay(schedule, first))) first = addScheduleDays(first, 1);
+        if (first > schedule.end) throw new Error('기간 안에 반복할 날짜가 없습니다.');
+        this.db.prepare('DELETE FROM todos WHERE ' + untouched).run(seriesId, today);
+        const json = JSON.stringify(schedule);
+        this.db.prepare('UPDATE todo_series SET schedule = ?, cursor = ? WHERE id = ?').run(json, today > schedule.start ? today : schedule.start, seriesId);
+        this.db.prepare("UPDATE todos SET schedule = ? WHERE series_id = ? AND status = 'open'").run(json, seriesId);
+        this.materializeRepeats(today, seriesId, first);
+      }
+      const what = [...content.map(k => ({ title: '제목', priority: '우선순위', note: '메모', link: '링크', reminder: '알림' })[k]), ...(schedule ? ['반복 규칙'] : [])];
+      if (what.length) this.log(seriesId, typeof p.title === 'string' ? p.title : template.title, 'edited', 'user', '반복 일정 수정: ' + what.join(', '));
+      this.db.exec('RELEASE series_edit');
+    } catch (e) { this.db.exec('ROLLBACK TO series_edit; RELEASE series_edit'); throw e; }
+    return this.seriesTodo(seriesId);
+  }
   // 「이번만 건너뛰기」: 반복 회차를 건너뜀(status 'skipped')으로. 완료가 아니라 완료 기록, 통계, 알림에서 모두 빠진다.
   // 같은 날 회차는 다시 생기지 않고(materializeRepeats 는 상태와 상관없이 있는 날짜를 건너뛴다), 다음 회차가 아직 없으면 바로 만든다. false 는 되돌리기
   private skipOccurrence(id: string, on: boolean): Todo | undefined {
@@ -752,6 +810,13 @@ export class Store {
       this.ensureNextOccurrence(r.series_id);
     } else {
       this.db.prepare("UPDATE todos SET status = 'open', skipped_at = NULL, updated = ? WHERE id = ?").run(at, id);
+      // 건너뛴 사이 원장을 고쳤으면, 따로 고치지 않은 오늘 이후 회차는 지금 원장 내용으로 돌아온다
+      const s = this.db.prepare('SELECT template FROM todo_series WHERE id = ?').get(r.series_id) as any;
+      if (s && r.user_edited === '[]' && (r.scheduled_date ?? '') >= kstDay(now())) {
+        const tp = JSON.parse(s.template);
+        this.db.prepare('UPDATE todos SET title = ?, priority = ?, note = ?, link = ?, reminder = ? WHERE id = ?')
+          .run(tp.title ?? r.title, tp.priority ?? r.priority, tp.note ?? null, tp.link ?? null, tp.reminder ? JSON.stringify(tp.reminder) : null, id);
+      }
       this.log(id, r.title, 'reopened', 'user', '건너뛰기 되돌림');
     }
     return todoRow(this.db.prepare('SELECT * FROM todos WHERE id = ?').get(id));

@@ -993,8 +993,8 @@ ${meetingsContext(this.store)}`,
       if (result) this.changed();
       return result;
     }
-    // 반복 회차 건너뛰기: 학습 신호 없이 바로
-    if (patch.skip !== undefined) {
+    // 반복 원장(series:…, 「반복 일정 수정」·「반복 종료」)과 건너뛰기: 학습 신호 없이 바로
+    if (id.startsWith("series:") || patch.series || patch.skip !== undefined) {
       const result = this.store.editTodo(id, patch);
       if (result) this.changed();
       return result;

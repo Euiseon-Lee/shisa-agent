@@ -1,7 +1,7 @@
 import { parseSchedule, type TodoSchedule } from "./todo-schedule.ts";
 import {parseTodoReminder} from './todo-reminder.ts';
 // 할 일 편집 입력 검증(버스·채팅·Slack 공용). 순수 함수만.
-import type { TodoPatch } from "./store.ts";
+import type { SeriesPatch, TodoPatch } from "./store.ts";
 import { t } from "./i18n.ts";
 
 export type TodoOp = {
@@ -62,11 +62,28 @@ export function parsePatch(body: Record<string, unknown>): Result<TodoPatch> {
     if (typeof body.skip !== 'boolean' || Object.keys(body).length !== 1) return fail('skip must be a standalone boolean patch');
     out.skip = body.skip;
   }
+  // 「반복 일정 수정」: 원장 내용과 반복 규칙(id 는 회차 id 나 series:…). 다른 필드 없이
+  if (body.series !== undefined) {
+    const v = body.series;
+    if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(body).length !== 1) return fail('series must be a standalone object patch');
+    const sv = v as Record<string, unknown>, sp: SeriesPatch = {};
+    for (const k of Object.keys(sv)) if (!['title', 'priority', 'note', 'link', 'reminder', 'schedule'].includes(k)) return fail(`unknown series field: ${k}`);
+    if (sv.title !== undefined) { const r = cleanTitle(sv.title); if (!r.ok) return r; sp.title = r.value; }
+    if (sv.priority !== undefined) { const r = cleanPriority(sv.priority); if (!r.ok) return r; sp.priority = r.value; }
+    if (sv.link !== undefined) { const r = cleanLink(sv.link); if (!r.ok) return r; sp.link = r.value; }
+    if (sv.note !== undefined) { const r = cleanNote(sv.note); if (!r.ok) return r; sp.note = r.value; }
+    if (sv.reminder !== undefined) { try { sp.reminder = parseTodoReminder(sv.reminder); } catch (e) { return fail((e as Error).message); } }
+    if (sv.schedule !== undefined) {
+      try { const s = parseSchedule(sv.schedule); if (s?.mode !== 'repeat') return fail('series.schedule must be a repeat schedule'); sp.schedule = s; } catch (e) { return fail((e as Error).message); }
+    }
+    if (!Object.keys(sp).length) return fail('series patch is empty');
+    out.series = sp;
+  }
   if (body.irrelevant !== undefined) {
     if (typeof body.irrelevant !== 'boolean' || Object.keys(body).length !== 1) return fail('irrelevant must be a standalone boolean patch');
     out.irrelevant = body.irrelevant;
   }
-  for (const k of Object.keys(body)) if (!["title", "priority", "link", "note", "status", "description", "doing", "today", "projectId", "scheduledDate", "schedule", "stopRepeat", "irrelevant", "reminder", "datePick", "skip"].includes(k)) return fail(`unknown field: ${k}`);
+  for (const k of Object.keys(body)) if (!["title", "priority", "link", "note", "status", "description", "doing", "today", "projectId", "scheduledDate", "schedule", "stopRepeat", "irrelevant", "reminder", "datePick", "skip", "series"].includes(k)) return fail(`unknown field: ${k}`);
   if (body.title !== undefined) { const r = cleanTitle(body.title); if (!r.ok) return r; out.title = r.value; }
   if (body.priority !== undefined) { const r = cleanPriority(body.priority); if (!r.ok) return r; out.priority = r.value; }
   if (body.link !== undefined) { const r = cleanLink(body.link); if (!r.ok) return r; out.link = r.value; }
