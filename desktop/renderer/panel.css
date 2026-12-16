@@ -2101,3 +2101,6 @@ th, th[class], .md th, .briefing-tasks th { text-align: center !important; }
 .todo.row:has(> .todo-content > .date-pick) { align-items:flex-start; }
 .todo.row:has(> .todo-content > .date-pick) > .check { margin-top:3px; }
 .todo.row:has(> .todo-content > .date-pick) > :last-child { align-self:flex-start; }
+/* 안내 줄의 한 번 누르는 버튼(「되돌리기」) */
+.result:has(> .result-action) { display:flex; align-items:center; gap:8px; }
+.result > .result-action { flex:none; }

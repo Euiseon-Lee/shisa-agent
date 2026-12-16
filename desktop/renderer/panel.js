@@ -1230,7 +1230,12 @@ const details = new Map(); // id → { status: 'loading'|'ok'|'error', data?, er
 let refocusId = null; // 다시 그린 뒤 키보드 포커스를 돌려줄 줄
 let refocusGrip = false; // 그 줄의 손잡이로(손잡이에서 ↑↓ 로 옮겼을 때)
 let recentDone = []; // 이 창에서 방금 완료한 것 — 되돌리기용
-let todoMsg = null; // { ok, text }
+let todoMsg = null; // { ok, text, action?: { label, run } } — action 은 「되돌리기」 같은 한 번 누르는 버튼
+function todoMsgEl() {
+  const a = todoMsg.action;
+  return h(`div.result.${todoMsg.ok ? 'ok' : 'err'}`, { role: 'status' }, h('span', { text: todoMsg.text }),
+    a ? h('button.ghost.small.result-action', { type: 'button', text: a.label, onclick: () => { todoMsg = null; a.run(); } }) : null);
+}
 let todosStale = false;
 let addSchedule = null;
 let addScheduledDate; // undefined follows today; null explicitly means no date
@@ -1489,10 +1494,13 @@ function todayButton(t) {
   });
 }
 
-function openDatePicker(t, trigger, onSave) {
+// opts.modes: 고를 수 있는 방식. 반복 회차는 「하루」만(그 회차 날짜만 옮긴다)
+function openDatePicker(t, trigger, onSave, opts = {}) {
   const day = localDay();
   const plus = (d,n) => { const x=new Date(d+'T12:00:00'); x.setDate(x.getDate()+n); return localDay(x); };
-  let mode=t.schedule?.mode || 'once';
+  const occurrence = !!t.seriesId && !opts.modes;
+  const modes = opts.modes || (occurrence ? ['once'] : ['once','range','repeat']);
+  let mode=modes.includes(t.schedule?.mode || 'once') ? (t.schedule?.mode || 'once') : modes[0];
   const date=h('input',{type:'date',value:t.scheduledDate || day,'aria-label':pt("personal.예정일")});
   const start=h('input',{type:'date',value:t.schedule?.start || day,max:'9999-12-30','aria-label':pt("personal.시작일")});
   const end=h('input',{type:'date',value:t.schedule?.end || plus(day,14),max:'9999-12-31','aria-label':pt("personal.종료일")});
@@ -1569,7 +1577,7 @@ function openDatePicker(t, trigger, onSave) {
     type:'button',text:[pt("personal.하루"),pt("personal.기간"),pt("personal.반복")][i],'data-mode':value,onclick:()=>{mode=value;draw();}
   })));
   const draw=()=>{
-    single.hidden=mode!=='once';range.hidden=mode==='once';repeat.hidden=mode!=='repeat';none.hidden=mode!=='once';
+    single.hidden=mode!=='once';range.hidden=mode==='once';repeat.hidden=mode!=='repeat';none.hidden=mode!=='once'||occurrence;tabs.hidden=modes.length<2;
     note.hidden=mode==='once';note.textContent=mode==='range'?pt("personal.기간 내 매일 같은 할 일이 표시되고, 완료 처리하면 전체 완료됩니다."):pt("personal.주기마다 할 일이 생성되고, 완료 처리하면 해당 할 일만 완료됩니다.");
     for(const button of tabs.children)button.setAttribute('aria-pressed',String(button.dataset.mode===mode));
     error.textContent='';constrain();
@@ -1578,7 +1586,8 @@ function openDatePicker(t, trigger, onSave) {
     let patch;
     if(mode==='once'){
       if(date.value&&!date.checkValidity()){date.reportValidity();return;}
-      patch={scheduledDate:date.value||null,schedule:null};
+      if(occurrence&&!date.value){date.reportValidity();return;}
+      patch=occurrence?{scheduledDate:date.value}:{scheduledDate:date.value||null,schedule:null};
     }else{
       constrain();
       if(!start.value||!end.value||!start.checkValidity()||!end.checkValidity()) {error.textContent='시작일과 종료일을 입력해 주세요.';return;}
@@ -1597,7 +1606,7 @@ function openDatePicker(t, trigger, onSave) {
   };
   const dialog=h('dialog.todo-date-dialog',{'aria-label':pt("personal.예정일 선택"),oncancel:e=>{e.preventDefault();close();}},
     h('h3',{text:pt("personal.예정일 선택")}),tabs,single,repeat,range,note,
-    t.seriesId?h('p.schedule-note',{text:pt("personal.일정 변경은 이 날짜 이후의 미완료 항목에 적용됩니다. 완료·진행 중 기록은 유지됩니다.")}):null,
+    occurrence?h('p.schedule-note',{text:tr('panel.occ_only')+' '+tr('panel.occ_series_hint')}):null,
     error,h('div.date-footer',null,none,h('button.ghost',{type:'button',text:pt("personal.취소"),onclick:close}),h('button.primary',{type:'button',text:pt("personal.적용"),onclick:save})));
   draw();document.body.append(dialog);dialog.showModal();
 }
@@ -1631,14 +1640,22 @@ function openReminderPicker(t) {
 function todoMenu(t) {
   return ui.menuButton('row-more', { label: pt("personal.할 일 메뉴"), title:tr('panel.task_manage'), size: 's', disabled: t.pending, items: () => [
     { label: t.scheduledDate ? pt("personal.날짜 변경") : pt("personal.날짜 지정"), iconImage: 'assets/todo-menu/calendar.png', onSelect: () => openDatePicker(t, null) },
+    // 반복 회차 메뉴는 그 회차만 다룬다. 반복 전체(수정, 종료)는 「반복」 묶음의 원장 줄에서
+    ...(t.seriesId && !t.done && t.status !== 'done' ? [{ label: tr('panel.skip_once'), iconImage: 'assets/todo-menu/skip.svg', onSelect: () => skipOccurrence(t) }] : []),
     { label: tr('panel.task_reminder'), iconImage: 'assets/todo-menu/bell.svg', hint: t.reminder?.time, onSelect:()=>openReminderPicker(t) },
-    ...(t.seriesId ? [{label:pt("personal.반복 종료"),iconImage:'assets/todo-menu/repeat-stop.svg',onSelect:()=>{
-      if(!confirm('앞으로의 반복 생성을 종료할까요? 이미 생성된 할 일과 완료 기록은 유지됩니다.'))return;
-      mutate({kind:'edit',id:t.id,patch:{stopRepeat:true}},()=>cy.todoEdit(t.id,{stopRepeat:true}),'반복을 종료하지 못했어요',()=>loadSoon());
-    }}] : []),
     { label: pt("personal.관련없음"), iconImage: 'assets/todo-menu/irrelevant.png', hint: pt("personal.추천 제외"), onSelect: () => markIrrelevant(t, true) },
     { label: pt("personal.삭제"), iconImage: 'assets/todo-menu/delete.png', danger: true, hint: pt("personal.휴지통으로"), onSelect: () => askTrash(t) },
   ] });
+}
+// 「이번만 건너뛰기」: 확인 창 없이 바로, 대신 「되돌리기」를 보여 준다
+function skipOccurrence(t) {
+  const date = (t.scheduledDate || '').slice(5).replace('-', '/');
+  mutate({ kind: 'remove', id: t.id }, () => cy.todoEdit(t.id, { skip: true }), tr('panel.skip_failed'), () => {
+    setRawTodos(rawTodos().filter(x => x.id !== t.id));
+    todoMsg = { ok: true, text: tr('panel.skip_done', { title: t.title, date }), action: { label: tr('panel.skip_undo'), run: () => {
+      mutate([], () => cy.todoEdit(t.id, { skip: false }), tr('panel.skip_undo_failed'), () => loadSoon());
+    } } };
+  });
 }
 function markIrrelevant(t, on) {
   mutate(on ? { kind: 'remove', id: t.id } : { kind: 'add', tempId: t.id, body: t },
@@ -1709,7 +1726,7 @@ function scheduledGroup(g) {
 
 function recurringRow(t) {
   const menu = ui.menuButton('row-more', {label:'반복 일정 메뉴',title:tr('panel.repeat_manage'),size:'s',items:()=>[
-    ...(t.canEdit ? [{label:'일정 변경',onSelect:()=>openDatePicker(t,null)}] : []),
+    ...(t.canEdit ? [{label:'일정 변경',onSelect:()=>openDatePicker(t,null,undefined,{modes:['once','range','repeat']})}] : []),
     ...(t.canStop ? [{label:'반복 종료',onSelect:()=>{
       if(!confirm('앞으로의 반복 생성을 종료할까요? 이미 생성된 할 일과 완료 기록은 유지됩니다.'))return;
       mutate({kind:'edit',id:t.id,patch:{stopRepeat:true}},()=>cy.todoEdit(t.id,{stopRepeat:true}),'반복을 종료하지 못했어요',()=>loadSoon());
@@ -1720,6 +1737,7 @@ function recurringRow(t) {
       h('span.recurring-summary',{text:recurrenceSummary(t,vm.today?.date || localDay())})),
     t.canEdit || t.canStop ? menu : null);
 }
+
 
 function trashButton(t) {
   const b = h('button.ghost.row-trash', { type: 'button', title: tr('panel.trash_btn_title'), 'aria-label': tr('panel.trash_btn_aria', { title: t.title }), disabled: t.pending, onclick: () => askTrash(t) });
@@ -1891,7 +1909,7 @@ function todoListKids() {
   // 끄는 동안엔 빈 우선순위 칸도 보여서 거기로 옮길 수 있게
   const groups = dragGroups ? withEmptyGroups(vm.todoGroups) : vm.todoGroups;
   const kids = [pageDateHeading(), addForm(), rulesBar()];
-  if (todoMsg) kids.push(h(`div.result.${todoMsg.ok ? 'ok' : 'err'}`, { role: 'status', text: todoMsg.text }));
+  if (todoMsg) kids.push(todoMsgEl());
   if (!groups.length) kids.push(h('div.empty', { text: error && !raw ? tr('panel.load_failed') : tr('panel.no_todos') }));
   kids.push(...scheduledGroups(groups).map(scheduledGroup));
   const done = mergeRecentDone(recentDone, vm.recentDone, [...reverting]);
@@ -1936,7 +1954,7 @@ function todayListKids() {
   ];
   if (t.carry?.n) kids.push(carryBox(t));
   kids.push(addForm('today'));
-  if (todoMsg) kids.push(h(`div.result.${todoMsg.ok ? 'ok' : 'err'}`, { role: 'status', text: todoMsg.text }));
+  if (todoMsg) kids.push(todoMsgEl());
   if (total && !groups.length) kids.push(h('div.empty', { text: tr('panel.today_done_all') }));
   const todayItems = groups.flatMap(g => g.items).sort(scheduleOrder);
   if (todayItems.length) kids.push(scheduledGroup({ bucket: 'today', label: pt("personal.오늘"), items: todayItems }));

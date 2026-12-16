@@ -59,7 +59,7 @@ export function formatBriefing(source,todos,today,accounts = []) {
   const t=v.task,s=t?.schedule;
   const effective=s?.mode==='range'?(today<s.start?s.start:today>s.end?s.end:today):t?.scheduledDate;
   const date=t?(s?.mode==='range'?dateRange(s.start,s.end,{now:new Date(today+'T12:00:00')}):(t.scheduledDate?numericDate(t.scheduledDate,{now:new Date(today+'T12:00:00')}):'일정 미정')):(/^\d{4}-\d{2}-\d{2}/.test(v.date)?v.date:'확인 필요');
-  const state=t?(t.status==='done'?'완료':t.doing?'진행 중':effective&&effective<today?'미완료':effective&&effective>today?'예정':'대기'):v.status||'확인 필요';
+  const state=t?(t.status==='done'?'완료':t.status==='skipped'?'건너뜀':t.doing?'진행 중':effective&&effective<today?'미완료':effective&&effective>today?'예정':'대기'):v.status||'확인 필요';
   const title=t?`[${cell(t.title).replace(/\[/g,'(').replace(/\]/g,')')}](#${encodeURIComponent(t.id)})`:cell(v.label);
   return {date,state,title,rank:order[scheduleGroup(effective,today)],sort:effective||''};
  }).sort((a,b)=>a.rank-b.rank||a.sort.localeCompare(b.sort));

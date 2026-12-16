@@ -96,6 +96,18 @@ export function sanitizeTodoPatch(v, { allowStatus = true } = {}) {
   else if(v.reminder && /^([01]\d|2[0-3]):[0-5]\d$/.test(v.reminder.time) && [0,1].includes(v.reminder.daysBefore))out.reminder={time:v.reminder.time,daysBefore:v.reminder.daysBefore};
   if(v.schedule === null || (v.schedule && ['range','repeat'].includes(v.schedule.mode))) out.schedule = v.schedule;
   if(v.stopRepeat === true) out.stopRepeat = true;
+  if(typeof v.skip === 'boolean') out.skip = v.skip; // 「이번만 건너뛰기」·되돌리기(반복 회차)
+  // 「반복 일정 수정」: 원장 내용과 반복 규칙. 모양만 거르고 값 검사는 데몬이
+  if(v.series && typeof v.series === 'object' && !Array.isArray(v.series)) {
+    const s = {};
+    if(typeof v.series.title === 'string') s.title = v.series.title;
+    if([1, 2, 3, 4].includes(v.series.priority)) s.priority = v.series.priority;
+    for(const k of ['note', 'link']) if(v.series[k] === null || typeof v.series[k] === 'string') s[k] = v.series[k];
+    if(v.series.reminder === null) s.reminder = null;
+    else if(v.series.reminder && /^([01]\d|2[0-3]):[0-5]\d$/.test(v.series.reminder.time) && [0,1].includes(v.series.reminder.daysBefore)) s.reminder = {time:v.series.reminder.time,daysBefore:v.series.reminder.daysBefore};
+    if(v.series.schedule && v.series.schedule.mode === 'repeat') s.schedule = v.series.schedule;
+    if(Object.keys(s).length) out.series = s;
+  }
   if(['on','by','none'].includes(v.datePick)) out.datePick = v.datePick;
   if (v.scheduledDate === null || (typeof v.scheduledDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.scheduledDate))) out.scheduledDate = v.scheduledDate;
   if (typeof v.irrelevant === 'boolean') out.irrelevant = v.irrelevant;

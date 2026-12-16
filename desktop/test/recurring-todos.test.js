@@ -78,6 +78,15 @@ test('매월 반복은 가장 가까운 열린 회차만, 끝내면 다음 회�
  assert.deepEqual(ids([rows[0],{...rows[1],doing:true}]),['dec','jan'],'진행 중인 회차는 보인다');
 });
 
+test('반복 회차 건너뛰기와 원장 수정 패치는 IPC 에서 모양만 걸러 넘긴다',async()=>{
+ const {sanitizeTodoPatch}=await import('../src/todos.js');
+ assert.deepEqual(sanitizeTodoPatch({skip:true}),{skip:true});
+ assert.deepEqual(sanitizeTodoPatch({skip:'yes'}),null);
+ assert.deepEqual(sanitizeTodoPatch({series:{title:'경비청구',priority:1,note:null,link:'https://x',reminder:{time:'09:00',daysBefore:1},schedule:{mode:'repeat',start:'2026-12-16',end:'2028-12-30',frequency:'monthly',monthDay:25},bogus:1}}),
+  {series:{title:'경비청구',priority:1,note:null,link:'https://x',reminder:{time:'09:00',daysBefore:1},schedule:{mode:'repeat',start:'2026-12-16',end:'2028-12-30',frequency:'monthly',monthDay:25}}});
+ assert.deepEqual(sanitizeTodoPatch({series:{schedule:{mode:'range'},priority:9}}),null);
+});
+
 test('매월 반복: 앞 회차가 미완료로 남아도 오늘, 내일 회차는 보인다',()=>{
  const m={mode:'repeat',start:'2026-12-14',end:'2028-12-30',frequency:'monthly',monthWeek:4,monthWeekday:5};
  const rows=[{id:'dec',seriesId:'exp',schedule:m,scheduledDate:'2026-12-24'},{id:'jan',seriesId:'exp',schedule:m,scheduledDate:'2027-01-22'},{id:'feb',seriesId:'exp',schedule:m,scheduledDate:'2027-02-26'}];

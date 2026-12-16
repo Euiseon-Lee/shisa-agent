@@ -278,7 +278,7 @@ export function todoChip(thread, todos, done = []) {
   if (!thread || thread.kind !== 'todo' || !thread.todoId) return null;
   const find = (list) => (Array.isArray(list) ? list : []).find((x) => x?.id === thread.todoId);
   const t = find(todos);
-  if (t && t.status !== 'done') return { id: t.id, title: t.title, open: true };
+  if (t && t.status !== 'done' && t.status !== 'skipped') return { id: t.id, title: t.title, open: true };
   const d = t ?? find(done);
   if (d) return { id: d.id, title: d.title, done: true };
   return { id: thread.todoId, title: thread.title.replace(/^할 일:\s*/, ''), gone: true };
