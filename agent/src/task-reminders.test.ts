@@ -63,16 +63,21 @@ test('per-item alerts skip completed, trashed and excluded tasks, persist claims
  clock('2026-11-26T09:01:00+09:00');assert.match(service.tick(onlyItems)[0].text,/권장 처리일/);
  assert.equal(service.tick({...config,todayReminder:{...DEFAULT_TODAY_REMINDER,mode:'off'}}).length,0);
 });
-test('recurrence reminder updates future open occurrences and template but keeps completion history',ctx=>{
+// 회차 알림은 그 회차만, 매번 받는 알림은 원장(「반복 일정 수정」)에서(docs/design/recurring-edit-scope.md)
+test('recurrence reminder: occurrence only for one occurrence, series reminder for future occurrences; completion history kept',ctx=>{
  const {store}=setup(ctx);
  const series=store.addTodo({title:'PMS',schedule:{mode:'repeat',start:'2026-11-19',end:'2027-01-31',days:[4]}});
  store.editTodo(series.id,{status:'done'});const before=store.getTodo(series.id);
- const next=store.openTodos().find(t=>t.seriesId===series.seriesId)!;
+ const open=()=>store.openTodos().filter(t=>t.seriesId===series.seriesId);
+ const next=open()[0];
  store.editTodo(next.id,{reminder:{daysBefore:1,time:'10:00'}});
+ assert.deepEqual(open().map(t=>t.reminder?.time ?? null),[ '10:00', ...open().slice(1).map(()=>null)],'회차 알림은 그 회차만');
+ store.editTodo(series.seriesId!,{series:{reminder:{daysBefore:0,time:'09:00'}}});
  store.materializeRepeats('2026-12-20');
- assert.ok(store.openTodos().filter(t=>t.seriesId===series.seriesId).every(t=>t.reminder?.time==='10:00'));
+ assert.equal(open()[0].reminder?.time,'10:00','따로 설정한 회차 알림은 원장 알림이 덮지 않는다');
+ assert.ok(open().slice(1).every(t=>t.reminder?.time==='09:00'),'원장 알림은 이후 회차와 새 회차에');
  assert.deepEqual(store.getTodo(series.id),before);
- store.editTodo(next.id,{reminder:null});assert.ok(store.openTodos().every(t=>!t.reminder));
+ store.editTodo(series.seriesId!,{series:{reminder:null}});assert.ok(open().slice(1).every(t=>!t.reminder));
  assert.equal(parsePatch({reminder:{daysBefore:2,time:'25:00'}}).ok,false);
  assert.equal(parsePatch({reminder:{daysBefore:1,time:'10:00'}}).ok,true);
 });

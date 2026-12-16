@@ -47,6 +47,18 @@ test('건너뛰어 다음 회차가 없으면 바로 만든다',ctx=>{
  assert.deepEqual(rows().map(r=>[r.d,r.status]),[['2026-12-25','skipped'],['2027-01-22','skipped'],['2027-02-26','open']]);
 });
 
+test('회차 알림과 날짜는 그 회차만, 옮긴 회차는 반복에 남는다',ctx=>{
+ const {s,first,rows}=setup(ctx);
+ s.editTodo(first.id,{reminder:{time:'09:00',daysBefore:0}});
+ assert.deepEqual(rows().map(r=>!!r.reminder),[true,false],'다른 회차에 퍼지지 않는다');
+ assert.equal(s.recurringTodos('2026-12-16')[0].template.reminder,undefined,'원장도 그대로');
+ const moved=s.editTodo(first.id,{scheduledDate:'2026-12-23'})!;
+ assert.equal(moved.seriesId,first.seriesId,'반복에 남는다');
+ assert.ok(moved.userEdited?.includes('date'));
+ s.materializeRepeats('2026-12-20');
+ assert.deepEqual(rows().map(r=>r.d),['2026-12-23','2027-01-22'],'원래 날짜에 다시 생기지 않는다');
+});
+
 test('원장 수정: 내용은 손대지 않은 이후 회차와 새 회차에, 따로 고친 회차와 끝낸 회차는 그대로',ctx=>{
  const {s,first,rows}=setup(ctx);
  const jan=rows()[1].id;

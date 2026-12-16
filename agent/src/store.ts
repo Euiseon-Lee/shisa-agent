@@ -53,7 +53,8 @@ export const kstDay = (iso: string | number | Date) => {
   return localDate(new Date(Number.isFinite(t) ? t : Date.now())); // 예전 행의 이상한 시각은 오늘로
 };
 export type AutoEvidence = { ids: string[]; permalink?: string };
-export type TodoField = "title" | "priority" | "link" | "note" | "status" | "description";
+// date, reminder: 반복 회차에서 날짜나 알림을 따로 고친 표시(원장 수정, 쉬는 날 옮기기가 덮지 않게)
+export type TodoField = "title" | "priority" | "link" | "note" | "status" | "description" | "date" | "reminder";
 // 반복 원장 수정(「반복 일정 수정」): 앞으로의 회차에 적용한다
 export type SeriesPatch = { title?: string; priority?: number; note?: string | null; link?: string | null; reminder?: TodoReminder | null; schedule?: TodoSchedule };
 // today: 오늘 할 일 = 우선순위 1(오늘 반드시). true·날짜 글 = 오늘 할 일에 넣기(P1), false·null = 빼기(P1 이면 P2 이번 주로, 할 일은 그대로)
@@ -695,11 +696,8 @@ export class Store {
       this.db.exec('SAVEPOINT todo_reminder');
       try {
         this.db.prepare('UPDATE todos SET reminder = ? WHERE id = ?').run(value,id);
-        if(cur.seriesId) {
-          const series=this.db.prepare('SELECT template FROM todo_series WHERE id = ?').get(cur.seriesId) as any;
-          if(series) this.db.prepare('UPDATE todo_series SET template = ? WHERE id = ?').run(JSON.stringify({...JSON.parse(series.template),reminder:patch.reminder}),cur.seriesId);
-          this.db.prepare("UPDATE todos SET reminder = ? WHERE series_id = ? AND status = 'open' AND scheduled_date >= ?").run(value,cur.seriesId,cur.scheduledDate || kstDay(now()));
-        }
+        // 반복 회차는 이 회차만(매번 받는 알림은 원장 「반복 일정 수정」). 따로 고친 회차로 표시해 원장 알림이 덮지 않게
+        if(cur.seriesId && !cur.userEdited?.includes('reminder')) this.db.prepare('UPDATE todos SET user_edited = ? WHERE id = ?').run(JSON.stringify([...(cur.userEdited ?? []),'reminder']),id);
         this.log(id,cur.title,'edited','user',patch.reminder?'알림 설정':'알림 해제');
         this.db.exec('RELEASE todo_reminder');
       } catch(e) {this.db.exec('ROLLBACK TO todo_reminder; RELEASE todo_reminder');throw e;}
@@ -718,7 +716,7 @@ export class Store {
     const sets: string[] = [], vals: (string | number | null)[] = [];
     const mine = new Set(cur.userEdited);
     const col = { title: "title", priority: "priority", link: "link", note: "note", status: "status", description: "description" } as const;
-    for (const k of Object.keys(col) as TodoField[]) {
+    for (const k of Object.keys(col) as (keyof typeof col)[]) {
       if (!(k in patch) || patch[k] === undefined) continue;
       sets.push(`${col[k]} = ?`);
       vals.push((patch[k] as string | number | null) ?? null);
@@ -733,7 +731,7 @@ export class Store {
       if ((patch.projectId || undefined) !== cur.projectId) { sets.push("project_order = ?"); vals.push(patch.projectId ? this.nextProjectOrder(patch.projectId) : null); }
     }
     if (patch.scheduledDate !== undefined && cur.schedule?.mode === "range") { sets.push("schedule = NULL"); }
-    if (patch.scheduledDate !== undefined) { sets.push("scheduled_date = ?", "date_manual = 1"); vals.push(patch.scheduledDate); }
+    if (patch.scheduledDate !== undefined) { sets.push("scheduled_date = ?", "date_manual = 1"); vals.push(patch.scheduledDate); if (cur.seriesId && patch.scheduledDate !== (cur.scheduledDate ?? null)) mine.add("date"); } // 옮긴 반복 회차는 쉬는 날 옮기기, 원장 수정이 되돌리지 않게
     if (!sets.length) return cur;
     if (patch.status !== undefined && patch.status !== cur.status) { sets.push("done_by = ?"); vals.push(patch.status === "done" ? "user" : null); }
     sets.push("user_edited = ?", "updated = ?");
@@ -741,7 +739,7 @@ export class Store {
     this.db.prepare(`UPDATE todos SET ${sets.join(", ")} WHERE id = ?`).run(...vals, id);
     if (patch.priority !== undefined && patch.priority !== cur.priority) this.toGroupEnd(id); // 다른 묶음으로(오늘로 등) → 그 묶음 맨 아래
     const title = typeof patch.title === "string" ? patch.title : cur.title;
-    const fields = (Object.keys(col) as TodoField[]).filter((k) => k !== "status" && k in patch && patch[k] !== undefined);
+    const fields = (Object.keys(col) as (keyof typeof col)[]).filter((k) => k !== "status" && k in patch && patch[k] !== undefined);
     if (patch.status !== undefined && patch.status !== cur.status) this.log(id, title, patch.status === "done" ? "done" : "reopened", "user");
     if (fields.length) this.log(id, title, "edited", "user", fields.join(","));
     if (patch.projectId !== undefined && (patch.projectId || undefined) !== cur.projectId) this.log(id, title, "edited", "user", patch.projectId ? `프로젝트 ${patch.projectId}` : "프로젝트 뺌");
