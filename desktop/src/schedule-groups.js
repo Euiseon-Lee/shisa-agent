@@ -34,11 +34,21 @@ export function groupScheduledTodos(groups,today,recurring=[]) {
  const seen=new Set();
  const labels={overdue:pt("personal.미완료"),today:pt("personal.오늘"),tomorrow:pt('date.tomorrow'),week:pt("personal.이번주"),later:pt("personal.다음 주부터"),undated:pt("personal.일정 미정"),repeat:pt("personal.반복")};
  const buckets=Object.fromEntries(Object.keys(labels).map(k=>[k,[]]));
+ // 매월, 매년 반복은 가장 가까운 열린 회차만 보인다(35일 앞까지 미리 만들어 두어 다음 달 회차가 같이 보이던 것). 끝내면 다음 회차가 나타난다.
+ // 매일, 매주 반복은 그대로(어제 못 한 회차가 있어도 오늘 회차를 할 수 있게). 진행 중인 회차, 오늘이나 내일 회차는 늘 보인다(알림, 업무 시작 요약이 말하는 할 일이 목록에 있게)
+ const open=[];
  for (const group of groups || []) for (const item of group.items || []) {
    if(item.status==='done' || item.done || seen.has(item.id))continue;
    seen.add(item.id);
-   const date=effectiveDate(item,today);
-   buckets[scheduleGroup(date,today)].push({...item,scheduledDate:date});
+   open.push({...item,scheduledDate:effectiveDate(item,today)});
+ }
+ const monthly=item=>item.seriesId && item.scheduledDate && ['monthly','yearly'].includes(item.schedule?.frequency);
+ const sparse=item=>monthly(item) && !item.doing && item.scheduledDate>addDays(today,1);
+ const nearest=new Map();
+ for(const item of open) if(monthly(item)){const cur=nearest.get(item.seriesId);if(!cur||item.scheduledDate<cur.scheduledDate)nearest.set(item.seriesId,item);}
+ for(const item of open) {
+   if(sparse(item) && nearest.get(item.seriesId)!==item)continue;
+   buckets[scheduleGroup(item.scheduledDate,today)].push(item);
  }
  buckets.repeat=recurring;
  return Object.entries(labels).filter(([k])=>buckets[k].length).map(([bucket,label])=>({bucket,label,

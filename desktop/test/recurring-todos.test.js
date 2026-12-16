@@ -68,3 +68,21 @@ test('yearly: labels, last-day note only when the day is missing, first occurren
  assert.deepEqual(firstRepeat(y({yearMonth:3,monthDay:1}),cal,'2026-12-14'),{ruleDate:'2027-03-01',date:'2027-02-26'});
  assert.deepEqual(firstRepeat(y({yearMonth:12,monthDay:20}),cal,'2026-12-14'),{ruleDate:'2026-12-20',date:'2026-12-18'},'일요일 → 금요일');
 });
+
+test('매월 반복은 가장 가까운 열린 회차만, 끝내면 다음 회차가 보인다',()=>{
+ const m={mode:'repeat',start:'2026-12-14',end:'2028-12-30',frequency:'monthly',monthWeek:4,monthWeekday:5};
+ const rows=[{id:'dec',seriesId:'exp',schedule:m,scheduledDate:'2026-12-24'},{id:'jan',seriesId:'exp',schedule:m,scheduledDate:'2027-01-22'},{id:'other',seriesId:'pms',schedule:m,scheduledDate:'2026-12-24'}];
+ const ids=(r)=>groupScheduledTodos([{items:r}],'2026-12-16').flatMap(g=>g.items).map(t=>t.id);
+ assert.deepEqual(ids(rows),['dec','other']);
+ assert.deepEqual(ids([{...rows[0],status:'done'},rows[1],rows[2]]),['other','jan']);
+ assert.deepEqual(ids([rows[0],{...rows[1],doing:true}]),['dec','jan'],'진행 중인 회차는 보인다');
+});
+
+test('매월 반복: 앞 회차가 미완료로 남아도 오늘, 내일 회차는 보인다',()=>{
+ const m={mode:'repeat',start:'2026-12-14',end:'2028-12-30',frequency:'monthly',monthWeek:4,monthWeekday:5};
+ const rows=[{id:'dec',seriesId:'exp',schedule:m,scheduledDate:'2026-12-24'},{id:'jan',seriesId:'exp',schedule:m,scheduledDate:'2027-01-22'},{id:'feb',seriesId:'exp',schedule:m,scheduledDate:'2027-02-26'}];
+ const ids=(day)=>groupScheduledTodos([{items:rows}],day).flatMap(g=>g.items).map(t=>t.id);
+ assert.deepEqual(ids('2027-01-22'),['dec','jan'],'오늘 회차');
+ assert.deepEqual(ids('2027-01-21'),['dec','jan'],'내일 회차(전날 알림)');
+ assert.deepEqual(ids('2027-01-20'),['dec'],'그보다 먼 회차는 숨긴다');
+});
