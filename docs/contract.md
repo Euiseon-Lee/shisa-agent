@@ -287,6 +287,8 @@ type Bubble = {
 |---|---|
 | `POST /todos { title, priority?, link?, note?, today?, projectId? }` | 201 `{ id }`(`user:<uuid>`). `today: true`면 P1(오늘 할 일) |
 | `POST /todos/:id { title?, priority?, link?, note?, description?, status?: open\|done, doing?: boolean\|null, today?, projectId?: string\|null }` | 200 `{ ok, todo }`. 사용자가 고친 필드는 브리핑이 덮지 않는다(`doing`은 예외) |
+| `POST /todos/:id { skip: boolean }` | 반복 회차 「이번만 건너뛰기」(`true`)와 되돌리기(`false`). 다른 필드 없이. 건너뛴 회차는 `status: skipped`(`skippedAt`)로 열린 목록, 완료, 통계, 알림에서 빠지고 같은 날 다시 생기지 않는다. 열린 회차가 없으면 다음 회차를 바로 만든다. 반복 회차가 아니거나 상태가 맞지 않으면 404 |
+| `POST /todos/:id { series: { title?, priority?, note?, link?, reminder?, schedule? } }` | 「반복 일정 수정」. `:id` 는 회차 id 나 `series:…`. 오늘 이후의 손대지 않은 열린 회차와 앞으로 생길 회차에 적용하고, 끝낸 회차, 건너뛴 회차, 진행 중인 회차, 따로 고친 회차(`userEdited`)는 그대로. `schedule` 은 반복만. `stopRepeat` 도 `series:…` 로 보낼 수 있다. 회차의 `reminder`, `scheduledDate` 는 그 회차만 바꾼다(`userEdited` 에 `reminder`, `date`) |
 | `POST /todos/:id/done` | 완료 |
 | `POST /todos/:id/delete` → `/restore` → `/purge`, `POST /todos/trash/empty` | 휴지통(30일 뒤 자동 비움) |
 | `POST /todos/:id/revert` | 자동 완료 되돌리기. 409 = 자동 완료가 아님 |
