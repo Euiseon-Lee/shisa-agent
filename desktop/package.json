@@ -23,7 +23,7 @@
   "devDependencies": {
     "@electron/packager": "20.2.1",
     "dompurify": "3.4.16",
-    "electron": "44.7.0",
+    "electron": "44.9.1",
     "electron-winstaller": "5.4.4",
     "marked": "18.0.14"
   },
